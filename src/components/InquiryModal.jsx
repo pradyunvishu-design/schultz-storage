@@ -1,14 +1,16 @@
 import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
-import { statuses, units } from '../data/site'
+import { useCatalog } from '../lib/catalog'
+import { statuses } from '../data/site'
+import { trackEvent } from '../lib/track'
 import LeadForm from './LeadForm'
 
-function copyFor({ kind, unitId, details }) {
+function copyFor({ kind, unitId, details }, units) {
   if (kind === 'commercial') {
     return {
       title: 'Commercial space inquiry',
       intro: "Tell us about your business and we’ll set up a time to walk a unit with you.",
-      unitId: unitId ?? 'commercial-40',
+      unitId: unitId ?? units.find((u) => u.category === 'commercial')?.id ?? '',
       details,
       detailsLabel: 'What your business does, and a good day to tour',
       submitLabel: 'Request a tour',
@@ -16,16 +18,20 @@ function copyFor({ kind, unitId, details }) {
   }
   if (kind === 'unit') {
     const unit = units.find((u) => u.id === unitId)
-    return {
-      title: `${unit.name}, ${unit.dims}`,
-      intro: {
-        limited: "This size is limited. Leave your details and we’ll confirm whether one is open for you.",
-        waitlist: "Leave your details and we’ll contact you when this size opens up.",
-        call: "Leave your details and we’ll come back with pricing and what’s open.",
-      }[unit.status],
-      unitId,
-      detailsLabel: 'Anything we should know',
-      submitLabel: statuses[unit.status].action,
+    if (unit) {
+      return {
+        title: `${unit.name}, ${unit.dims}`,
+        intro:
+          {
+            available: 'This size is open right now. Send a request and we’ll confirm availability and next steps.',
+            limited: 'This size is limited. Leave your details and we’ll confirm whether one is open for you.',
+            waitlist: "Leave your details and we’ll contact you when this size opens up.",
+            call: "Leave your details and we’ll come back with pricing and what’s open.",
+          }[unit.status] ?? "Leave your details and we’ll come back with pricing and what’s open.",
+        unitId,
+        detailsLabel: 'Anything we should know',
+        submitLabel: statuses[unit.status]?.action ?? 'Send request',
+      }
     }
   }
   return {
@@ -38,13 +44,16 @@ function copyFor({ kind, unitId, details }) {
 
 export default function InquiryModal({ inquiry, onClose }) {
   const ref = useRef(null)
+  const { units } = useCatalog()
 
   useEffect(() => {
-    if (inquiry) ref.current.showModal()
+    if (!inquiry) return
+    if (ref.current && !ref.current.open) ref.current.showModal()
+    if (inquiry.unitId) trackEvent('listing_view', { listingId: inquiry.unitId })
   }, [inquiry])
 
   if (!inquiry) return null
-  const { title, intro, ...form } = copyFor(inquiry)
+  const { title, intro, ...form } = copyFor(inquiry, units)
 
   return (
     <dialog
@@ -64,7 +73,7 @@ export default function InquiryModal({ inquiry, onClose }) {
           </button>
         </div>
         <p className="mt-2 mb-6 leading-relaxed text-muted">{intro}</p>
-        <LeadForm source={inquiry.kind} {...form} />
+        <LeadForm key={inquiry.unitId || inquiry.kind || 'general'} source={inquiry.kind} {...form} />
       </div>
     </dialog>
   )

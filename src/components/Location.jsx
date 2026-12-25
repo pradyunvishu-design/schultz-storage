@@ -1,9 +1,10 @@
 import { ArrowUpRight, MapPin } from 'lucide-react'
-import { business } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 
 const areas = ['Richmond', 'Fulshear', 'Katy', 'Rosenberg']
 
 export default function Location() {
+  const { business } = useCatalog()
   return (
     <section id="location" className="wrap pb-16 lg:pb-24">
       <div className="grid overflow-hidden rounded-3xl bg-paper lg:grid-cols-2">

@@ -1,6 +1,9 @@
-import { statuses, units } from '../data/site.js'
+import { statuses, units as staticUnits } from '../data/site'
 
-const status = (id) => statuses[units.find((u) => u.id === id).status].label.toLowerCase()
+const status = (id, units) => {
+  const unit = units.find((u) => u.id === id)
+  return unit ? (statuses[unit.status]?.label ?? 'Call for Pricing').toLowerCase() : 'call for pricing'
+}
 
 export const suggestions = [
   "Is a 14×40 good for a business?",
@@ -24,8 +27,8 @@ const intents = [
   },
   {
     test: /14\s*(?:'|ft|feet)?\s*(?:x|×|by)\s*40/i,
-    answer: () =>
-      `Yes. A 14' × 40' gives your business 560 sq ft with a concrete floor, power, a 12' × 14' door and 24/7 access. It’s marked “${status('commercial-40')}”, so leave your details and we’ll confirm what’s open.`,
+    answer: (units) =>
+      `Yes. A 14' × 40' gives your business 560 sq ft with a concrete floor, power, a 12' × 14' door and 24/7 access. It’s marked “${status('commercial-40', units)}”, so leave your details and we’ll confirm what’s open.`,
     lead: true,
     need: 'commercial-40',
   },
@@ -90,41 +93,13 @@ const intents = [
   },
 ]
 
-export function answerQuestion(text) {
+export function answerQuestion(text, units = staticUnits) {
   const hit = intents.find((i) => i.test.test(text))
-  if (!hit && /^\s*(hi|hello|hey|good (morning|afternoon|evening))\b/i.test(text)) {
-    return {
-      text: "Hi. I can help with unit sizes, door height, power, business use, gate access, and how to check what’s open. Call 281-415-6398 if you want the office.",
-    }
-  }
   if (!hit) {
     return {
       text: "I don’t have an answer for that one. Leave your details and someone from Schultz Storage will, or call 281-415-6398.",
       lead: true,
     }
   }
-  return { text: hit.answer(), lead: !!hit.lead, need: hit.need }
-}
-
-/* Ask the server first. If Gemma is not configured, or the route is missing, use the facility answers. */
-export async function askAssistant(messages) {
-  const question = messages.at(-1)?.text || ''
-  try {
-    const res = await fetch('/api/assistant', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: messages.map((message) => ({
-          role: message.from === 'user' ? 'user' : 'assistant',
-          text: message.text,
-        })),
-      }),
-    })
-    if (!res.ok) throw new Error('assistant unavailable')
-    const data = await res.json()
-    if (!data?.text) throw new Error('empty answer')
-    return { text: data.text, lead: !!data.lead, need: data.need || undefined }
-  } catch {
-    return answerQuestion(question)
-  }
+  return { text: hit.answer(units), lead: !!hit.lead, need: hit.need }
 }

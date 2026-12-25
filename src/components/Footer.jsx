@@ -1,6 +1,8 @@
-import { business, nav } from '../data/site'
+import { nav } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 
 export default function Footer() {
+  const { business } = useCatalog()
   return (
     <footer className="bg-white pb-36 md:pb-0">
       <div className="wrap flex flex-col gap-8 py-10 md:flex-row md:items-center md:justify-between">

@@ -1,4 +1,4 @@
-import { units } from '../data/site'
+import { units as staticUnits } from '../data/site'
 
 const MARGIN = 2 // feet of breathing room beyond the item itself
 const MAX = 80
@@ -32,7 +32,7 @@ export function parseNeed(text) {
   return { kind: resolved, length: Math.min(MAX, Math.max(5, length)) }
 }
 
-export function recommend({ kind, length }) {
+export function recommend({ kind, length }, units = staticUnits) {
   const inCategory = (c) => units.filter((u) => u.category === c)
   const enclosed = (c) =>
     inCategory(c)

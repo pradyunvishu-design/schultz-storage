@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { CircleCheck, Mail, Phone } from 'lucide-react'
-import { business, unitLabel, units } from '../data/site'
-import { leadMailto, submitLead, validateLead } from '../lib/leads'
+import { unitLabel } from '../data/site'
+import { useCatalog } from '../lib/catalog'
+import { leadMailto, newIdempotencyKey, submitLead, validateLead } from '../lib/leads'
 
 function Field({ label, error, optional, children }) {
   const id = useId()
@@ -21,30 +22,40 @@ function Field({ label, error, optional, children }) {
   )
 }
 
-function Result({ lead, delivered }) {
+function Result({ lead, delivery, business }) {
   const ref = useRef(null)
   useEffect(() => ref.current?.focus({ preventScroll: true }), [])
   const first = lead.name.trim().split(/\s+/)[0]
+  const delivered = delivery.delivered
 
   return (
     <div ref={ref} tabIndex={-1} role="status" className="rise outline-none" data-testid="lead-result">
       <CircleCheck size={32} className="text-door" aria-hidden="true" />
       <p className="mt-3 font-display text-xl font-semibold tracking-tight">
-        {delivered ? `Thanks, ${first}. We have your request.` : `Thanks, ${first}. Your request is ready.`}
+        {delivered
+          ? delivery.kind === 'waitlist'
+            ? `Thanks, ${first}. You’re on the waitlist.`
+            : `Thanks, ${first}. We have your request.`
+          : `Thanks, ${first}. Your request is ready.`}
       </p>
       <dl className="mt-4 grid gap-1.5 text-[15px]">
         {[
           ['Looking for', lead.need],
           ['Reach you at', lead.contact],
-        ].map(([k, v]) => (
-          <div key={k} className="grid grid-cols-[96px_1fr] gap-3">
-            <dt className="text-muted">{k}</dt>
-            <dd className="font-medium break-words">{v}</dd>
-          </div>
-        ))}
+          delivery.reference && ['Reference', delivery.reference],
+        ]
+          .filter(Boolean)
+          .map(([k, v]) => (
+            <div key={k} className="grid grid-cols-[96px_1fr] gap-3">
+              <dt className="text-muted">{k}</dt>
+              <dd className="font-medium break-words">{v}</dd>
+            </div>
+          ))}
       </dl>
       {delivered ? (
-        <p className="mt-4 leading-relaxed text-muted">We’ll confirm what’s open and get back to you. In a hurry? Call {business.phone}.</p>
+        <p className="mt-4 leading-relaxed text-muted">
+          {delivery.message || 'We’ll confirm what’s open and get back to you.'} In a hurry? Call {business.phone}.
+        </p>
       ) : (
         <>
           <p className="mt-4 text-[15px] leading-relaxed text-muted">Send it as an email, or call and we’ll check right away.</p>
@@ -67,13 +78,23 @@ function Result({ lead, delivered }) {
  * detailsLabel adds an optional free-text field.
  */
 export default function LeadForm({ source, unitId = '', details = '', needAs = 'select', detailsLabel, submitLabel = 'Send request', onDone }) {
+  const { units, business } = useCatalog()
   const preset = units.find((u) => u.id === unitId)
-  const [values, setValues] = useState({ name: '', contact: '', need: preset ? unitLabel(preset) : '', details })
+  const [values, setValues] = useState({ name: '', contact: '', need: preset ? unitLabel(preset) : '', preferredMoveInDate: '', details })
   const [errors, setErrors] = useState({})
-  const [state, setState] = useState('idle') // idle | sending | failed | { delivered }
+  const [state, setState] = useState('idle') // idle | sending | failed | { delivered, ... }
+  const [failure, setFailure] = useState('')
   const form = useRef(null)
+  const idempotencyKey = useRef(null)
+
+  // If live availability changes while the modal is open, keep a preset label in sync only when untouched.
+  useEffect(() => {
+    if (!preset) return
+    setValues((current) => (current.need ? current : { ...current, need: unitLabel(preset) }))
+  }, [preset])
 
   const set = (key) => (e) => {
+    idempotencyKey.current = null // a changed request is a new request
     setValues({ ...values, [key]: e.target.value })
     if (errors[key]) setErrors({ ...errors, [key]: undefined })
   }
@@ -88,15 +109,25 @@ export default function LeadForm({ source, unitId = '', details = '', needAs = '
       return
     }
     setState('sending')
+    setFailure('')
+    if (!idempotencyKey.current) idempotencyKey.current = newIdempotencyKey()
+    const selected = units.find((u) => unitLabel(u) === values.need.trim())
     try {
-      setState(await submitLead({ ...values, source }))
+      const result = await submitLead({
+        ...values,
+        source,
+        unitTypeId: selected?.id || null,
+        idempotencyKey: idempotencyKey.current,
+      })
+      setState(result)
       onDone?.()
-    } catch {
+    } catch (error) {
+      setFailure(error?.message || '')
       setState('failed')
     }
   }
 
-  if (typeof state === 'object') return <Result lead={values} delivered={state.delivered} />
+  if (typeof state === 'object') return <Result lead={values} delivery={state} business={business} />
 
   return (
     <form ref={form} onSubmit={onSubmit} noValidate className="grid gap-4" data-source={source}>
@@ -121,6 +152,9 @@ export default function LeadForm({ source, unitId = '', details = '', needAs = '
           )
         }
       </Field>
+      <Field label="Preferred move-in date" optional>
+        {(p) => <input {...p} name="preferredMoveInDate" type="date" className="field" value={values.preferredMoveInDate} onChange={set('preferredMoveInDate')} />}
+      </Field>
       {detailsLabel && (
         <Field label={detailsLabel} optional>
           {(p) => <textarea {...p} name="details" rows={3} className="field resize-y" value={values.details} onChange={set('details')} />}
@@ -128,7 +162,7 @@ export default function LeadForm({ source, unitId = '', details = '', needAs = '
       )}
       {state === 'failed' && (
         <p role="alert" className="text-[15px] font-medium text-sign">
-          That didn’t go through. Try again, or{' '}
+          {failure || 'That didn’t go through.'} Try again, or{' '}
           <a href={leadMailto(values)} className="underline">
             send it by email
           </a>

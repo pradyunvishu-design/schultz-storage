@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
-import { business, faqs } from '../data/site'
+import { faqs } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 
 export default function Faq() {
+  const { business } = useCatalog()
   const [open, setOpen] = useState(0)
 
   return (
