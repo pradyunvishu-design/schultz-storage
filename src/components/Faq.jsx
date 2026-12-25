@@ -29,7 +29,7 @@ export default function Faq() {
                   aria-expanded={open === i}
                   aria-controls={`faq-${i}`}
                   onClick={() => setOpen(open === i ? -1 : i)}
-                  className="flex w-full items-center justify-between gap-6 py-5 text-left text-lg font-semibold sm:text-xl hover:text-sign"
+                  className="flex w-full items-center justify-between gap-4 py-5 pr-14 text-left text-lg font-semibold hover:text-sign md:gap-6 md:pr-0 md:text-xl"
                 >
                   {q}
                   <Plus size={22} aria-hidden="true" className={`shrink-0 text-sign transition-transform duration-200 ${open === i ? 'rotate-45' : ''}`} />

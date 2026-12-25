@@ -4,7 +4,7 @@ import { useCatalog } from '../lib/catalog'
 export default function Footer() {
   const { business } = useCatalog()
   return (
-    <footer className="bg-white pb-20 md:pb-0">
+    <footer className="bg-white pb-36 md:pb-0">
       <div className="wrap flex flex-col gap-8 py-10 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-5">
           <img src="/schultz-logo-mark.png" alt="Schultz Boat & RV Storage" width="900" height="316" loading="lazy" className="h-16 w-auto" />
@@ -22,6 +22,12 @@ export default function Footer() {
           ))}
           <a href={business.tenantPortal} target="_blank" rel="noreferrer" className="py-2 hover:text-sign">
             Customer Portal
+          </a>
+          <a href="/inbox.html" className="py-2 hover:text-sign">
+            Office inbox
+          </a>
+          <a href="/admin" className="py-2 hover:text-sign">
+            Admin
           </a>
         </nav>
       </div>

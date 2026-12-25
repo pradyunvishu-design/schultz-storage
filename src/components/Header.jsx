@@ -41,10 +41,13 @@ export default function Header({ onCheck }) {
             </a>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-5 lg:ml-0">
+        <div className="ml-auto flex items-center gap-3 lg:ml-0 lg:gap-5">
           <a href={business.phoneHref} className="hidden items-center gap-2 text-[15px] font-medium hover:text-sign xl:flex">
             <Phone size={16} aria-hidden="true" />
             {business.phone}
+          </a>
+          <a href="/admin" className="btn btn-soft px-4">
+            Admin
           </a>
           <button type="button" onClick={onCheck} className="btn btn-red hidden sm:inline-flex">
             Check Availability
@@ -68,6 +71,9 @@ export default function Header({ onCheck }) {
               {label}
             </a>
           ))}
+          <a href="/admin" onClick={() => setOpen(false)} className="block py-3 font-display text-2xl font-semibold tracking-tight">
+            Admin
+          </a>
         </nav>
       )}
     </header>
