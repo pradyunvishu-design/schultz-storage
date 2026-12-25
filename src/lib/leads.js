@@ -1,13 +1,12 @@
 import { business } from '../data/site'
 
 /*
- * Set VITE_LEAD_ENDPOINT to any URL that accepts a JSON POST (Formspree, Zapier, your own API).
- * Until it is set, nothing is transmitted: the form offers a pre-written email instead.
+ * Forms post to the site inbox. VITE_LEAD_ENDPOINT can still point at another URL
+ * that accepts the same JSON body.
  */
-const endpoint = import.meta.env.VITE_LEAD_ENDPOINT
+const endpoint = import.meta.env.VITE_LEAD_ENDPOINT || '/api/leads'
 
 export async function submitLead(lead) {
-  if (!endpoint) return { delivered: false }
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

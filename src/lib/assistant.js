@@ -1,4 +1,4 @@
-import { statuses, units } from '../data/site'
+import { statuses, units } from '../data/site.js'
 
 const status = (id) => statuses[units.find((u) => u.id === id).status].label.toLowerCase()
 
@@ -92,6 +92,11 @@ const intents = [
 
 export function answerQuestion(text) {
   const hit = intents.find((i) => i.test.test(text))
+  if (!hit && /^\s*(hi|hello|hey|good (morning|afternoon|evening))\b/i.test(text)) {
+    return {
+      text: "Hi. I can help with unit sizes, door height, power, business use, gate access, and how to check what’s open. Call 281-415-6398 if you want the office.",
+    }
+  }
   if (!hit) {
     return {
       text: "I don’t have an answer for that one. Leave your details and someone from Schultz Storage will, or call 281-415-6398.",
@@ -99,4 +104,27 @@ export function answerQuestion(text) {
     }
   }
   return { text: hit.answer(), lead: !!hit.lead, need: hit.need }
+}
+
+/* Ask the server first. If Gemma is not configured, or the route is missing, use the facility answers. */
+export async function askAssistant(messages) {
+  const question = messages.at(-1)?.text || ''
+  try {
+    const res = await fetch('/api/assistant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: messages.map((message) => ({
+          role: message.from === 'user' ? 'user' : 'assistant',
+          text: message.text,
+        })),
+      }),
+    })
+    if (!res.ok) throw new Error('assistant unavailable')
+    const data = await res.json()
+    if (!data?.text) throw new Error('empty answer')
+    return { text: data.text, lead: !!data.lead, need: data.need || undefined }
+  } catch {
+    return answerQuestion(question)
+  }
 }

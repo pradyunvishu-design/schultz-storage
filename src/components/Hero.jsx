@@ -14,8 +14,8 @@ const trust = [
 export default function Hero({ onCommercial, onNeed, onReserve }) {
   return (
     <section className="wrap">
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] lg:gap-14">
-        <div className="flex flex-col justify-center pt-8 lg:py-8">
+      <div className="grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] lg:gap-14">
+        <div className="flex min-w-0 flex-col justify-center pt-8 lg:py-8">
           <h1 className="text-[min(7.7vw,3.2rem)] leading-[1.06] lg:text-[min(4.1vw,3.75rem)]">
             {headline.map((line) => (
               <span key={line} className="block whitespace-nowrap">
@@ -40,7 +40,7 @@ export default function Hero({ onCommercial, onNeed, onReserve }) {
             </button>
           </div>
         </div>
-        <div className="h-[116vw] max-h-[620px] lg:h-[max(560px,min(720px,calc(100svh-172px)))] lg:max-h-none">
+        <div className="h-[116vw] max-h-[620px] min-w-0 lg:h-[max(560px,min(720px,calc(100svh-172px)))] lg:max-h-none">
           <RollDoor />
         </div>
       </div>

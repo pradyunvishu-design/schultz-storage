@@ -23,6 +23,12 @@
   html {
     scroll-behavior: smooth;
     scroll-padding-top: 92px;
+    scroll-padding-bottom: 96px;
+  }
+  @media (min-width: 768px) {
+    html {
+      scroll-padding-bottom: 0;
+    }
   }
   @media (hover: none) {
     html:has(dialog[open]) {

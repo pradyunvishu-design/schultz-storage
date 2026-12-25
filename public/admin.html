@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Schultz Storage office</title>
+    <style>
+      :root { color-scheme: light; }
+      *, *::before, *::after { box-sizing: border-box; }
+      body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: #16191b; background: #f7f5f1; }
+      main { max-width: 880px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1, h2 { font-weight: 650; letter-spacing: -0.03em; }
+      h1 { margin-bottom: 8px; }
+      form, article { background: white; border-radius: 20px; padding: 18px; margin-top: 14px; }
+      input, button, a.action { font: inherit; }
+      label { display: block; font-weight: 600; }
+      input { width: min(100%, 360px); padding: 10px 12px; border: 1px solid #e2ddd4; border-radius: 12px; margin-top: 8px; }
+      button { margin-top: 12px; padding: 10px 14px; border: 0; border-radius: 999px; background: #cb2229; color: white; }
+      .muted { color: #575c5f; }
+      .error { color: #a5171e; }
+      .row-head { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: baseline; }
+      .name { font-weight: 650; margin: 0; }
+      .when { margin: 0; color: #575c5f; font-size: 14px; }
+      .need { margin: 8px 0 0; }
+      .contact { margin: 8px 0 0; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      a.action { display: inline-flex; align-items: center; padding: 8px 12px; border-radius: 999px; background: #1c2023; color: white; text-decoration: none; }
+      a.action.email { background: #1f4a3d; }
+      @media (max-width: 640px) {
+        main { padding: 24px 16px 48px; }
+        input, button { width: 100%; }
+        button { margin-left: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Office</h1>
+      <p class="muted">Website sign-ups and chat questions for Schultz Storage. Enter the office sign-in code to see everyone who signed up.</p>
+      <form id="signin">
+        <label for="code">Office sign-in code</label>
+        <input id="code" name="code" type="password" autocomplete="current-password" />
+        <div>
+          <button type="submit">Sign in</button>
+        </div>
+        <p id="status" class="error" hidden></p>
+      </form>
+      <section id="results" hidden>
+        <h2>Sign-ups</h2>
+        <div id="leads"></div>
+        <h2>Chat questions</h2>
+        <div id="chats"></div>
+      </section>
+    </main>
+    <script>
+      const form = document.getElementById('signin')
+      const status = document.getElementById('status')
+      const results = document.getElementById('results')
+      const leads = document.getElementById('leads')
+      const chats = document.getElementById('chats')
+
+      function isEmail(contact) {
+        return /^\S+@\S+\.\S+$/.test(contact)
+      }
+
+      function isPhone(contact) {
+        return /^[\d\s()+.-]+$/.test(contact) && contact.replace(/\D/g, '').length >= 10
+      }
+
+      function telHref(contact) {
+        const digits = contact.replace(/\D/g, '')
+        if (digits.length === 10) return 'tel:+1' + digits
+        if (digits.length === 11 && digits.startsWith('1')) return 'tel:+' + digits
+        return 'tel:+' + digits
+      }
+
+      function emptyCard(text) {
+        const article = document.createElement('article')
+        const p = document.createElement('p')
+        p.textContent = text
+        article.appendChild(p)
+        return article
+      }
+
+      function leadCard(lead) {
+        const article = document.createElement('article')
+        const head = document.createElement('div')
+        head.className = 'row-head'
+        const name = document.createElement('p')
+        name.className = 'name'
+        name.textContent = lead.name || 'Visitor'
+        const when = document.createElement('p')
+        when.className = 'when'
+        when.textContent = new Date(lead.created_at).toLocaleString()
+        head.append(name, when)
+
+        const contact = document.createElement('p')
+        contact.className = 'contact'
+        contact.textContent = lead.contact || ''
+
+        const need = document.createElement('p')
+        need.className = 'need'
+        need.textContent = lead.need || ''
+
+        article.append(head, contact, need)
+
+        if (lead.details) {
+          const details = document.createElement('p')
+          details.className = 'muted'
+          details.textContent = lead.details
+          article.appendChild(details)
+        }
+
+        const actions = document.createElement('div')
+        actions.className = 'actions'
+        const value = String(lead.contact || '').trim()
+        if (isPhone(value)) {
+          const call = document.createElement('a')
+          call.className = 'action'
+          call.href = telHref(value)
+          call.textContent = 'Call'
+          actions.appendChild(call)
+        } else if (isEmail(value)) {
+          const email = document.createElement('a')
+          email.className = 'action email'
+          email.href = 'mailto:' + value
+          email.textContent = 'Email'
+          actions.appendChild(email)
+        }
+        if (actions.childNodes.length) article.appendChild(actions)
+        return article
+      }
+
+      function chatCard(chat) {
+        const article = document.createElement('article')
+        const when = document.createElement('p')
+        when.className = 'when'
+        when.textContent = new Date(chat.created_at).toLocaleString()
+        const question = document.createElement('p')
+        question.textContent = 'Visitor: ' + (chat.question || '')
+        const answer = document.createElement('p')
+        answer.className = 'muted'
+        answer.textContent = 'Assistant: ' + (chat.answer || '')
+        article.append(when, question, answer)
+        return article
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        status.hidden = true
+        const code = document.getElementById('code').value
+        const response = await fetch('/api/admin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          status.hidden = false
+          status.textContent = data.error || 'Could not open the office page.'
+          return
+        }
+        leads.replaceChildren(
+          ...(data.leads.length ? data.leads.map(leadCard) : [emptyCard('No sign-ups yet.')]),
+        )
+        chats.replaceChildren(
+          ...(data.chats.length ? data.chats.map(chatCard) : [emptyCard('No chat questions yet.')]),
+        )
+        results.hidden = false
+        form.hidden = true
+      })
+    </script>
+  </body>
+</html>

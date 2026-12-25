@@ -115,7 +115,7 @@ export default function SpacePlanner({ onInquire }) {
           <h3 className="text-2xl sm:text-3xl">Plan your space</h3>
           <p className="mt-2 text-white/75">Start from a layout, then drag things around to see what fits.</p>
         </div>
-        <div className="-mx-5 flex gap-1.5 overflow-x-auto px-5 py-1 [scrollbar-width:none] lg:mx-0 lg:px-1" role="group" aria-label="Starting layout">
+        <div className="-mx-5 flex gap-1.5 overflow-x-auto px-5 py-1 pr-16 [scrollbar-width:none] lg:mx-0 lg:px-1 lg:pr-1" role="group" aria-label="Starting layout">
           {presets.map(([label, list]) => (
             <button
               key={label}
