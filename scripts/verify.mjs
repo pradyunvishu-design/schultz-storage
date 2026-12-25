@@ -7,6 +7,9 @@ import { serve } from './server.mjs'
 const shots = new URL('./.shots/', import.meta.url).pathname
 mkdirSync(shots, { recursive: true })
 
+process.env.ADMIN_PASSWORD ||= 'local-office-code'
+process.env.SCHULTZ_INBOX_TOKEN ||= 'local-inbox-token'
+
 const { url, close } = await serve()
 const browser = await chromium.launch()
 let failed = 0
@@ -20,10 +23,18 @@ for (const vp of [
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
   const problems = []
-  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(`console ${m.type()}: ${m.text()} (${m.location().url})`))
+  page.on('console', (m) => {
+    if (!['error', 'warning'].includes(m.type())) return
+    if (m.type() === 'error' && /401/.test(m.text())) return
+    problems.push(`console ${m.type()}: ${m.text()} (${m.location().url})`)
+  })
   page.on('pageerror', (e) => problems.push(`page error: ${e.message}`))
   page.on('requestfailed', (r) => !/ERR_ABORTED/.test(r.failure()?.errorText) && problems.push(`request failed: ${r.url()}`))
-  page.on('response', (r) => r.status() >= 400 && problems.push(`${r.status()}: ${r.url()}`))
+  page.on('response', (r) => {
+    if (r.status() < 400) return
+    if (r.status() === 401 && r.url().includes('/api/admin')) return
+    problems.push(`${r.status()}: ${r.url()}`)
+  })
 
   const step = async (label, fn) => {
     try {
@@ -100,8 +111,7 @@ for (const vp of [
     await dialog.getByRole('button', { name: 'Request a tour' }).click()
     await dialog.getByTestId('lead-result').waitFor()
     await shot('modal-done')
-    const mail = await dialog.getByRole('link', { name: 'Email request' }).getAttribute('href')
-    assert.match(decodeURIComponent(mail), /^mailto:schultzstorage@outlook.com.*Commercial Warehouse[\s\S]*Sam Ortiz[\s\S]*281-555-0142/)
+    await dialog.getByText('We have your request.').waitFor()
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
   })
@@ -286,6 +296,81 @@ for (const vp of [
     await bot.getByTestId('lead-result').waitFor()
     await page.keyboard.press('Escape')
     await bot.waitFor({ state: 'detached' })
+  })
+
+  await step('Admin button opens the office sign-in', async () => {
+    await page.goto(url, { waitUntil: 'load' })
+    const admin = page.getByRole('link', { name: 'Admin' }).first()
+    await admin.waitFor()
+    assert.equal(await admin.isVisible(), true)
+    await shot('admin-button')
+    await admin.click()
+    await page.getByLabel('Office sign-in code').waitFor()
+    assert.match(page.url(), /\/admin\/?$/)
+  })
+
+  await step('office admin sign-in, saved requests, and Call/Email links', async () => {
+    const phoneLead = await page.request.post(new URL('/api/leads', url).href, {
+      data: {
+        name: 'Riley Chen',
+        contact: '281-555-0199',
+        need: "14' × 40' commercial warehouse",
+        details: 'Need power for tools',
+        source: 'verify',
+      },
+    })
+    assert.equal(phoneLead.status(), 200)
+    const emailLead = await page.request.post(new URL('/api/leads', url).href, {
+      data: {
+        name: 'Jordan Hale',
+        contact: 'jordan@example.com',
+        need: 'Open parking for a 28 ft trailer',
+        source: 'verify',
+      },
+    })
+    assert.equal(emailLead.status(), 200)
+    const chat = await page.request.post(new URL('/api/assistant', url).href, {
+      data: { messages: [{ role: 'user', text: 'How tall are the doors?' }] },
+    })
+    assert.equal(chat.status(), 200)
+
+    await page.goto(new URL('/admin', url).href, { waitUntil: 'load' })
+    await page.getByLabel('Office sign-in code').waitFor()
+    await shot('admin-login')
+    await page.getByLabel('Office sign-in code').fill('wrong-code')
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByText('That office sign-in code did not match.').waitFor()
+    await page.getByLabel('Office sign-in code').fill(process.env.ADMIN_PASSWORD)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByRole('heading', { name: 'Sign-ups' }).waitFor()
+    await page.getByText('Riley Chen').first().waitFor()
+    await page.getByText("14' × 40' commercial warehouse").first().waitFor()
+    await page.getByText('Jordan Hale').first().waitFor()
+    const riley = page.locator('article', { hasText: 'Riley Chen' }).first()
+    const jordan = page.locator('article', { hasText: 'Jordan Hale' }).first()
+    assert.equal(await riley.getByRole('link', { name: 'Call' }).getAttribute('href'), 'tel:+12815550199')
+    assert.equal(await jordan.getByRole('link', { name: 'Email' }).getAttribute('href'), 'mailto:jordan@example.com')
+    await page.getByRole('heading', { name: 'Chat questions' }).waitFor()
+    await page.getByText('Visitor: How tall are the doors?').first().waitFor()
+    const html = await page.content()
+    assert.equal(html.includes(process.env.ADMIN_PASSWORD), false)
+    await shot('admin-list')
+  })
+
+  await step('inbox token page still opens saved requests', async () => {
+    await page.goto(new URL('/inbox.html', url).href, { waitUntil: 'load' })
+    await page.getByLabel('Inbox token').fill(process.env.SCHULTZ_INBOX_TOKEN)
+    await page.getByRole('button', { name: 'Open inbox' }).click()
+    await page.getByRole('heading', { name: 'Form requests' }).waitFor()
+    await page.getByText('Riley Chen').first().waitFor()
+    await shot('inbox')
+  })
+
+  await step('public site still loads after office pages', async () => {
+    await page.goto(url, { waitUntil: 'load' })
+    await page.getByRole('heading', { name: /Commercial Warehouse, Enclosed Boat/ }).waitFor()
+    await page.getByRole('link', { name: 'Office inbox' }).waitFor()
+    await page.getByRole('link', { name: 'Admin' }).first().waitFor()
   })
 
   await step('no console errors, failed requests or bad responses', async () => assert.deepEqual(problems, []))

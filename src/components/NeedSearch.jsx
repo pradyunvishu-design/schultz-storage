@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Search, X } from 'lucide-react'
 import { parseNeed, recommend } from '../lib/finder'
 import UnitPlan from './UnitPlan'
@@ -14,6 +14,7 @@ export default function NeedSearch({ onNeed, onReserve }) {
   const [text, setText] = useState('')
   const [example, setExample] = useState(0)
   const [open, setOpen] = useState(false)
+  const panel = useRef(null)
   const need = parseNeed(text)
   const match = need && recommend(need)
 
@@ -25,6 +26,16 @@ export default function NeedSearch({ onNeed, onReserve }) {
 
   const showPanel = open && text.trim().length > 1
 
+  // On a phone the result card is taller than the space above the sticky Call bar.
+  useEffect(() => {
+    if (!showPanel || !panel.current || window.innerWidth >= 768) return
+    const rect = panel.current.getBoundingClientRect()
+    const limit = window.innerHeight - 148
+    if (rect.bottom > limit) {
+      window.scrollBy({ top: rect.bottom - limit, behavior: 'smooth' })
+    }
+  }, [showPanel, text, match?.title])
+
   function goToSizes() {
     if (need) onNeed(need)
     setOpen(false)
@@ -32,14 +43,14 @@ export default function NeedSearch({ onNeed, onReserve }) {
   }
 
   return (
-    <div className="relative" id="need-search">
+    <div className="relative min-w-0" id="need-search">
       <form
         role="search"
         onSubmit={(e) => {
           e.preventDefault()
           goToSizes()
         }}
-        className="flex h-16 items-center gap-3 rounded-full bg-tile pr-2 pl-5 transition-shadow focus-within:bg-white focus-within:shadow-[0_0_0_2px_var(--color-ink)]"
+        className="flex h-16 w-full min-w-0 items-center gap-2 rounded-full bg-tile pr-2 pl-4 transition-shadow focus-within:bg-white focus-within:shadow-[0_0_0_2px_var(--color-ink)] sm:gap-3 sm:pl-5"
       >
         <Search size={20} className="shrink-0 text-muted" aria-hidden="true" />
         <label htmlFor="need" className="sr-only">
@@ -79,7 +90,8 @@ export default function NeedSearch({ onNeed, onReserve }) {
 
       {showPanel && (
         <div
-          className="rise absolute inset-x-0 top-[calc(100%+0.6rem)] z-20 rounded-3xl bg-white p-5 shadow-[0_18px_60px_-12px_rgb(0_0_0/0.35)] sm:p-6"
+          ref={panel}
+          className="rise absolute inset-x-0 top-[calc(100%+0.6rem)] z-20 rounded-3xl bg-white p-4 shadow-[0_18px_60px_-12px_rgb(0_0_0/0.35)] sm:p-6"
           aria-live="polite"
         >
           {match ? (
@@ -94,10 +106,10 @@ export default function NeedSearch({ onNeed, onReserve }) {
                 </div>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={() => onReserve(match.unit.id)} className="btn btn-red">
+                <button type="button" onClick={() => onReserve(match.unit.id)} className="btn btn-red max-sm:flex-1">
                   Check this size
                 </button>
-                <button type="button" onClick={goToSizes} className="btn btn-soft">
+                <button type="button" onClick={goToSizes} className="btn btn-soft max-sm:flex-1">
                   Adjust the length
                 </button>
               </div>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Schultz Storage inbox</title>
+    <style>
+      body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: #16191b; background: #f7f5f1; }
+      main { max-width: 880px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1, h2 { font-weight: 650; letter-spacing: -0.03em; }
+      form, article { background: white; border-radius: 20px; padding: 18px; margin-top: 14px; }
+      input, button { font: inherit; }
+      input { width: min(100%, 360px); padding: 10px 12px; border: 1px solid #e2ddd4; border-radius: 12px; }
+      button { margin-left: 8px; padding: 10px 14px; border: 0; border-radius: 999px; background: #cb2229; color: white; }
+      .muted { color: #575c5f; }
+      .error { color: #a5171e; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Inbox</h1>
+      <p class="muted">Form requests and chat questions from the website. This page is only for Schultz Storage. Enter the office inbox token to open it.</p>
+      <form id="unlock">
+        <label for="token">Inbox token</label>
+        <div style="margin-top: 8px">
+          <input id="token" name="token" type="password" autocomplete="current-password" />
+          <button type="submit">Open inbox</button>
+        </div>
+        <p id="status" class="error" hidden></p>
+      </form>
+      <section id="results" hidden>
+        <h2>Form requests</h2>
+        <div id="leads"></div>
+        <h2>Chat questions</h2>
+        <div id="chats"></div>
+      </section>
+    </main>
+    <script>
+      const form = document.getElementById('unlock')
+      const status = document.getElementById('status')
+      const results = document.getElementById('results')
+      const leads = document.getElementById('leads')
+      const chats = document.getElementById('chats')
+
+      function card(lines) {
+        const article = document.createElement('article')
+        for (const line of lines) {
+          const p = document.createElement('p')
+          p.textContent = line
+          article.appendChild(p)
+        }
+        return article
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        status.hidden = true
+        const token = document.getElementById('token').value
+        const response = await fetch('/api/inbox', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          status.hidden = false
+          status.textContent = data.error || 'Could not open the inbox.'
+          return
+        }
+        leads.replaceChildren(
+          ...(data.leads.length
+            ? data.leads.map((lead) =>
+                card([
+                  new Date(lead.created_at).toLocaleString(),
+                  lead.name + ' · ' + lead.contact,
+                  lead.need,
+                  lead.details || '',
+                  lead.source ? 'From ' + lead.source : '',
+                ].filter(Boolean)),
+              )
+            : [card(['No form requests yet.'])]),
+        )
+        chats.replaceChildren(
+          ...(data.chats.length
+            ? data.chats.map((chat) =>
+                card([
+                  new Date(chat.created_at).toLocaleString(),
+                  'Visitor: ' + chat.question,
+                  'Assistant: ' + chat.answer,
+                ]),
+              )
+            : [card(['No chat questions yet.'])]),
+        )
+        results.hidden = false
+      })
+    </script>
+  </body>
+</html>
