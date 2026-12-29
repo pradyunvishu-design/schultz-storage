@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { MessageSquareText, SendHorizontal, X } from 'lucide-react'
-import { askAssistant, suggestions } from '../lib/assistant'
+import { answerQuestion, suggestions } from '../lib/assistant'
+import { useCatalog } from '../lib/catalog'
 import LeadForm from './LeadForm'
 
 const welcome = {
@@ -9,6 +10,7 @@ const welcome = {
 }
 
 export default function Assistant() {
+  const { units } = useCatalog()
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState([welcome])
   const [draft, setDraft] = useState('')
@@ -43,21 +45,16 @@ export default function Assistant() {
     requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }))
   }
 
-  async function ask(text) {
+  function ask(text) {
     const question = text.trim()
     if (!question || typing) return
     setDraft('')
-    const history = [...messages, { from: 'user', text: question }]
-    setMessages(history)
+    setMessages((m) => [...m, { from: 'user', text: question }])
     setTyping(true)
-    const started = Date.now()
-    const reply = await askAssistant(history)
-    const wait = 450 - (Date.now() - started)
-    if (wait > 0) await new Promise((resolve) => {
-      timer.current = setTimeout(resolve, wait)
-    })
-    setTyping(false)
-    setMessages((m) => [...m, { from: 'bot', ...reply }])
+    timer.current = setTimeout(() => {
+      setTyping(false)
+      setMessages((m) => [...m, { from: 'bot', ...answerQuestion(question, units) }])
+    }, 650)
   }
 
   const lastLead = messages.findLastIndex((m) => m.lead)
@@ -70,14 +67,15 @@ export default function Assistant() {
         onClick={() => setOpen(true)}
         aria-label="Ask about units and availability"
         style={{ viewTransitionName: 'assistant' }}
-        className="group on-dark fixed right-4 bottom-[88px] z-30 flex size-12 items-center justify-center rounded-full bg-ink text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-slate-2 md:right-6 md:bottom-6 md:h-14 md:w-auto md:min-h-14 md:px-5"
+        className="group on-dark fixed right-4 bottom-[88px] z-30 flex min-h-12 items-center rounded-full bg-ink ring-1 ring-white/25 px-4 text-[15px] font-semibold text-white shadow-lg transition-colors hover:bg-slate-2 md:right-6 md:bottom-6 md:min-h-14 md:px-5"
       >
         <MessageSquareText size={20} aria-hidden="true" />
         <span
-          className={`hidden overflow-hidden whitespace-nowrap transition-[grid-template-columns] duration-300 md:grid group-hover:grid-cols-[1fr] group-focus-visible:grid-cols-[1fr] ${compact ? 'md:grid-cols-[0fr]' : 'md:grid-cols-[1fr]'}`}
+          className={`grid transition-[grid-template-columns] duration-300 group-hover:grid-cols-[1fr] group-focus-visible:grid-cols-[1fr] ${compact ? 'grid-cols-[0fr]' : 'grid-cols-[1fr]'}`}
         >
           <span className="overflow-hidden whitespace-nowrap">
-            <span className="pl-2.5">Ask About Units & Availability</span>
+            <span className="pl-2.5 md:hidden">Ask</span>
+            <span className="hidden pl-2.5 md:inline">Ask About Units & Availability</span>
           </span>
         </span>
       </button>
@@ -89,7 +87,7 @@ export default function Assistant() {
       role="dialog"
       aria-label="Storage assistant"
       onKeyDown={(e) => e.key === 'Escape' && close()}
-      className="rise fixed inset-x-0 bottom-0 z-40 flex h-[min(660px,100dvh)] max-h-[100dvh] flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl ring-1 ring-black/10 md:inset-x-auto md:right-6 md:bottom-6 md:h-[min(660px,calc(100dvh-7rem))] md:max-h-[calc(100dvh-7rem)] md:w-[410px] md:rounded-3xl"
+      className="rise fixed inset-x-0 bottom-0 z-40 flex h-[min(660px,88dvh)] flex-col overflow-hidden rounded-t-3xl bg-white ring-1 ring-black/10 md:rounded-3xl shadow-2xl md:inset-x-auto md:right-6 md:bottom-6 md:h-[min(660px,calc(100dvh-7rem))] md:w-[410px]"
     >
       <header className="on-dark flex items-center justify-between bg-slate py-3 pr-2 pl-5 text-white">
         <div>
@@ -112,7 +110,6 @@ export default function Assistant() {
               >
                 {m.text}
               </p>
-              {i === 0 && <p className="px-1 text-xs text-muted">Questions are saved so the office can follow up.</p>}
               {i === lastLead && (
                 <div className="rounded-2xl border border-line p-4">
                   <p className="mb-3 font-display font-semibold">Get a callback</p>

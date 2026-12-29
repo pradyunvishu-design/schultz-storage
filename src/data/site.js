@@ -29,6 +29,7 @@ export const categories = [
 ]
 
 export const statuses = {
+  available: { label: 'Available', action: 'Reserve this unit' },
   limited: { label: 'Limited Availability', action: 'Reserve this unit' },
   waitlist: { label: 'Join Waitlist', action: 'Join the waitlist' },
   call: { label: 'Call for Pricing', action: 'Request pricing' },

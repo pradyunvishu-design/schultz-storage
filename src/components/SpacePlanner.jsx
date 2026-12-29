@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Plus, RotateCw, Trash2 } from 'lucide-react'
-import { units } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 
 const W = 14
 const depths = [30, 35, 40, 45, 50, 80]
@@ -34,6 +34,7 @@ const clamp = (item, depth) => {
 }
 
 export default function SpacePlanner({ onInquire }) {
+  const { units } = useCatalog()
   const [depth, setDepth] = useState(40)
   const [items, setItems] = useState(() => presets[0][1].map((p) => make(...p)))
   const [selected, setSelected] = useState(null)
@@ -96,8 +97,8 @@ export default function SpacePlanner({ onInquire }) {
 
   function send() {
     const counts = Object.entries(Object.groupBy(items, (i) => i.type)).map(([t, list]) => `${list.length} × ${catalog[t].name.toLowerCase()}`)
-    const unit = units.find((u) => u.category === 'commercial' && u.depths.includes(depth))
-    onInquire({ unitId: unit.id, details: `Planned for 14' × ${depth}': ${counts.join(', ') || 'empty unit'}.` })
+    const unit = units.find((u) => u.category === 'commercial' && u.depths.includes(depth)) ?? units.find((u) => u.category === 'commercial')
+    onInquire({ unitId: unit?.id, details: `Planned for 14' × ${depth}': ${counts.join(', ') || 'empty unit'}.` })
   }
 
   const status =

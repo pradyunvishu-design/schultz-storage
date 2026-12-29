@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Menu, Phone, X } from 'lucide-react'
-import { business, nav } from '../data/site'
+import { nav } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 
 /* Marks the nav link for whichever section crosses the upper third of the screen. */
 function useActiveSection() {
@@ -18,6 +19,7 @@ function useActiveSection() {
 }
 
 export default function Header({ onCheck }) {
+  const { business } = useCatalog()
   const [open, setOpen] = useState(false)
   const active = useActiveSection()
 

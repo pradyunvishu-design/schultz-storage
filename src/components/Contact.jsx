@@ -1,8 +1,9 @@
-import { business } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 import LeadForm from './LeadForm'
 
 /* Red band with an oversized phone number, borrowed from the road sign. */
 export default function Contact() {
+  const { business } = useCatalog()
   return (
     <section id="contact" className="px-2 sm:px-3">
       <div className="rounded-[28px] bg-sign text-white sm:rounded-[36px]">

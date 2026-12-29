@@ -1,9 +1,11 @@
+import { useCatalog } from '../lib/catalog'
 import { kinds, recommend } from '../lib/finder'
 import UnitPlan from './UnitPlan'
 
 export default function UnitFinder({ need, onNeed, onReserve }) {
+  const { units } = useCatalog()
   const { kind, length } = need
-  const match = recommend(need)
+  const match = recommend(need, units)
 
   return (
     <div id="finder" className="grid gap-8 rounded-3xl bg-paper p-5 sm:p-8 lg:grid-cols-2 lg:gap-14 lg:p-10">

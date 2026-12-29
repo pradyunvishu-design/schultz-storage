@@ -1,4 +1,4 @@
-import { business } from '../data/site'
+import { useCatalog } from '../lib/catalog'
 import SpacePlanner from './SpacePlanner'
 
 const specs = [
@@ -10,6 +10,7 @@ const specs = [
 ]
 
 export default function Commercial({ onInquire }) {
+  const { business } = useCatalog()
   return (
     <section id="commercial" className="px-2 sm:px-3">
       <div className="on-dark rounded-[28px] bg-slate py-12 text-white sm:rounded-[36px] lg:py-20">
