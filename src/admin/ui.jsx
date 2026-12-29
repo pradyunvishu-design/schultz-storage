@@ -386,6 +386,15 @@ export function InlineSpinner({ size = 16 }) {
   return <LoaderCircle size={size} className="adm-spin-icon" aria-hidden="true" style={{ animation: 'adm-spin .75s linear infinite' }} />
 }
 
+/** Normalizes the QR payload from Supabase Auth (raw SVG, data URL, or base64 PNG). */
+export function qrSource(qrCode) {
+  if (!qrCode) return ''
+  const raw = String(qrCode).trim()
+  if (raw.startsWith('data:')) return raw
+  if (raw.startsWith('<svg') || raw.startsWith('<?xml')) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`
+  return `data:image/png;base64,${raw}`
+}
+
 export function RecoveryCodes({ codes, onSaved, busy = false }) {
   if (!codes?.length) return null
   return (

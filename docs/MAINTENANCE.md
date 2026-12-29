@@ -22,7 +22,7 @@ Routine care for the Schultz Storage dashboard on **Supabase Free** with optiona
 
 - Review free-tier usage: Supabase database size (~500 MB cap), monthly active users (50k cap), Realtime usage, Vercel Hobby bandwidth/build usage, and Resend email quota.
 - Run `npm outdated` / `npm audit` locally, update dependencies deliberately, then `npm run build` and `npm run verify`.
-- Confirm recovery codes still exist and are accessible (`Settings` shows recovery codes remaining), and that your owner email and authenticator device are current.
+- Confirm **Two-step verification** is on in **Settings → Account security** unless you intentionally turned it off, that recovery codes still exist and are accessible (`Settings` shows recovery codes remaining), and that your owner email and authenticator device are current.
 - Review Settings: hold days, low-availability threshold, public pricing/waitlist toggles, announcement start/end dates, default prices per type, and notification preferences.
 
 ---
@@ -71,13 +71,14 @@ Understanding what depends on it (from `server/auth.js` and `server/crypto.js`):
 | Uses `ADMIN_SESSION_SECRET` | Effect of rotating |
 | --- | --- |
 | AES-256-GCM encryption of `schultz_admin_pending` (15-minute pending-login cookie) | Any in-flight sign-in/MFA/setup attempt fails with "Your sign-in timed out" and must be restarted |
-| HMAC-SHA256 of the 10 recovery codes (`recovery:<code>`) | **All existing recovery codes stop working**; regenerate them in **Settings → Account security** after deploying the new secret and save the new set |
+| AES-256-GCM encryption of `schultz_admin_mfa_setup` (10-minute cookie for turning on two-step verification from Settings) | Any in-flight "turn on two-step verification" attempt fails with "Authenticator setup timed out. Start again." and must be restarted from Settings |
+| HMAC-SHA256 of the 10 recovery codes (`recovery:<code>`) | **All existing recovery codes stop working**; with two-step verification on, regenerate them in **Settings → Account security** after deploying the new secret and save the new set |
 | HMAC of client IP for rate-limit buckets and `admin_sessions.ip_hash` | Old rate-limit buckets stop matching; they expire on their own (15 min, or 30 min for public reservations) |
 | Daily salted analytics visitor hash (`analytics:<day>:<ip>:<user-agent>`) | Unique-visitor counts cannot be correlated across the rotation day; historical rows are unchanged |
 
 **Does not depend on `ADMIN_SESSION_SECRET`**: admin session tokens are random 32-byte values whose SHA-256 hashes are stored in `public.admin_sessions`; `admin_get_session` looks up `sha256(cookie)` directly. Therefore **rotating the secret does not sign out existing admin sessions**. If the secret was exposed, also use **Settings → Sign out all devices** (or revoke sessions in SQL). Supabase Auth passwords and TOTP factors are unaffected.
 
-Procedure: generate a new value with `openssl rand -base64 48` → update `ADMIN_SESSION_SECRET` in Vercel (and local `.env.local`) → **redeploy** → sign in with password + authenticator → regenerate recovery codes and store them safely → revoke sessions if rotation was security-driven.
+Procedure: generate a new value with `openssl rand -base64 48` → update `ADMIN_SESSION_SECRET` in Vercel (and local `.env.local`) → **redeploy** → sign in (password + authenticator while two-step verification is on) → regenerate recovery codes and store them safely → revoke sessions if rotation was security-driven.
 
 ### Supabase keys
 
@@ -112,7 +113,7 @@ Run `npm test` (Vitest with in-memory PGlite: migrations, RLS, reservations, hol
 
 This system provisions **one owner**. There is no staff role or second admin account.
 
-- **Password change or suspected compromise**: in **Settings → Account security**, change password and/or **Sign out all devices**, then regenerate recovery codes. Both password change and sign-out-all revoke `admin_sessions` rows.
+- **Password change or suspected compromise**: in **Settings → Account security**, change password and/or **Sign out all devices**, then regenerate recovery codes. If two-step verification was turned off, turn it back on and enroll a fresh authenticator. Both password change and sign-out-all revoke `admin_sessions` rows.
 - **Transferring ownership**: revoke all sessions, remove or mark used any unused rows in `public.enrollment_tokens`, change the Supabase Auth password, and update the owner email in **both** Supabase Auth and `public.admin_users.email` (the server matches `admin_users.email` to the Supabase Auth user; there is no in-app email-change screen). Verify login with password + authenticator and enroll a new TOTP factor on the new owner's device.
 - **Removing abandoned setup links**: inspect `public.enrollment_tokens` for `used_at is null and expires_at < now()`; unused expired tokens cannot be consumed because `admin_consume_enrollment_token` requires `used_at is null and expires_at > now()`.
 

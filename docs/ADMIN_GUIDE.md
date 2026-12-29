@@ -10,9 +10,19 @@ A plain-language guide to running Schultz Storage from `/admin`. The dashboard i
 
 Your sign-in has two steps on purpose: a stolen password alone cannot open the dashboard. After you enter your password you have **15 minutes** to finish the authenticator step; if it times out, start again from the login page. Once signed in, you are automatically signed out after **30 minutes of inactivity** or **8 hours total**, whichever comes first. When less than two minutes remain, a banner offers **Stay signed in** (a quick check extends the idle window, up to the 8-hour limit).
 
+Two-step verification is **on** after setup. You can turn it off (and back on) at any time with the **Two-step verification** switch in **Settings → Account security** — while it is off, step 3 is skipped and your username and password alone open the dashboard.
+
+### Turning two-step verification on or off
+
+The **Two-step verification** switch lives in **Settings → Account security** and shows **On** or **Off**.
+
+- **Turn off**: flip the switch and confirm. Your authenticator app, any half-finished setup, and all 10 recovery codes are removed from this account, and signing in needs only your username and password. Recovery-code controls are hidden while it is off.
+- **Turn on**: flip the switch, confirm your **current password**, scan the QR code (or type the setup key) in an authenticator app, and enter the 6-digit code it shows. Two-step verification switches on immediately and you are shown **10 new recovery codes** — save them before closing the dialog. The next sign-in asks for an authenticator code.
+- Closing the QR step cancels the pending setup, so no stray authenticator is left on the account.
+
 ### If you lose your authenticator
 
-On the two-step screen, choose **Use a recovery code** and enter one of the 10 codes you saved at setup. That code works once, **turns off your old authenticator**, and walks you through enrolling a new one and saving a fresh set of 10 recovery codes. You can also regenerate codes any time in **Settings → Account security** (this invalidates the old set). If you have neither your authenticator nor a recovery code, see [docs/SETUP.md](docs/SETUP.md#10-troubleshooting) and [docs/SECURITY.md](docs/SECURITY.md#incident-checklist).
+On the two-step screen, choose **Use a recovery code** and enter one of the 10 codes you saved at setup. That code works once, **removes your old authenticator**, and walks you through enrolling a new one and saving a fresh set of 10 recovery codes. Two-step verification stays on throughout, so you cannot skip the new enrollment. You can also regenerate codes any time in **Settings → Account security** (this invalidates the old set). If you have neither your authenticator nor a recovery code, see [docs/SETUP.md](docs/SETUP.md#10-troubleshooting) and [docs/SECURITY.md](docs/SECURITY.md#incident-checklist).
 
 ### Password reset
 
@@ -78,7 +88,7 @@ Choose **7, 30, or 90 days**. Two clearly separated views:
 - **Policies**: reservation **hold days** (1–30), **low availability threshold** (alert when a type has that many or fewer available units), **public pricing** toggle, and **waitlist** toggle. Turning off public pricing shows "Call for pricing" on the website; turning off the waitlist sends sold-out requests as general inquiries instead.
 - **Default pricing per type**: set a default monthly price for each of the 8 display unit types; leave a price **blank** for "Call for pricing". Individual unit prices override the default for availability display.
 - **Notification preferences**: new reservations, waitlist requests, low availability, and move-in reminders.
-- **Account security**: change password (signs out all devices), regenerate your 10 recovery codes (shown once), and **sign out all devices**. Your username is chosen once during setup; there is no in-app username change afterward.
+- **Account security**: the **Two-step verification** on/off switch (see [Turning two-step verification on or off](#turning-two-step-verification-on-or-off)), change password (signs out all devices), regenerate your 10 recovery codes (shown once, only while two-step verification is on), and **sign out all devices**. Your username is chosen once during setup; there is no in-app username change afterward.
 
 ---
 
@@ -114,7 +124,9 @@ Never invent units or prices in the dashboard — every row should correspond to
 
 **Why is "Verified revenue" lower than "Expected monthly rent"?** They measure different things: verified revenue counts payments you have recorded; expected monthly rent is the monthly rate on active rentals. Record payments as they arrive, and void any mistakes.
 
-**Why was I signed out while away from the keyboard?** Idle sessions end after 30 minutes of inactivity (and all sessions after 8 hours). Sign in again with your authenticator.
+**Why was I signed out while away from the keyboard?** Idle sessions end after 30 minutes of inactivity (and all sessions after 8 hours). Sign in again; if two-step verification is on, you will also need your authenticator code.
+
+**What happens when I turn off two-step verification?** Signing in goes back to username + password only, and both the authenticator app and all 10 recovery codes are removed. Turning it back on later enrolls a fresh authenticator and gives you 10 new recovery codes (the old ones never come back). Sessions that were already signed in stay signed in until they end or you use **Sign out all devices**.
 
 **Can staff have their own logins?** No — this implementation provisions a single owner account. Do not share your username, password, or authenticator; see [docs/SECURITY.md](docs/SECURITY.md#secrets-handling) for safe practices.
 

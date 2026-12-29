@@ -6,10 +6,10 @@ This document maps the security design of the Schultz Storage admin dashboard to
 
 | Threat | Controls |
 | --- | --- |
-| Stolen or guessed owner password | Strong password policy, generic errors, DB-backed rate limits, TOTP MFA required before any admin session is issued, short-lived encrypted pending-login cookie |
+| Stolen or guessed owner password | Strong password policy, generic errors, DB-backed rate limits, TOTP MFA required before any admin session is issued while two-step verification is on (the default after setup), short-lived encrypted pending-login cookie |
 | Stolen session cookie / XSS | `HttpOnly`, `SameSite=Strict`, `Secure` (HTTPS) cookie; no auth tokens in browser JavaScript; same-origin checks; security headers |
 | CSRF on state-changing requests | `Origin` validated against `Host` / `APP_ORIGIN` on POST/PUT/PATCH/DELETE; `SameSite=Strict` cookies |
-| Lost authenticator or recovery codes | 10 single-use HMAC-hashed recovery codes; using one disables the old TOTP factor and forces re-enrollment; in Settings you can regenerate codes or sign out all devices |
+| Lost authenticator or recovery codes | 10 single-use HMAC-hashed recovery codes; using one removes the old TOTP factor, keeps two-step verification on, and forces re-enrollment; in Settings you can regenerate codes, turn two-step verification off/on, or sign out all devices |
 | Direct database access via leaked anon key | RLS on every table; no anon/authenticated policies on private tables; only `public.public_availability` is anon `SELECT`; all RPCs revoked from `PUBLIC`/`anon`/`authenticated` and granted only to `service_role` |
 | Service-role key exposure | Read only by server code from `SUPABASE_SERVICE_ROLE_KEY`; never `VITE_`-prefixed; never sent to the browser |
 | Double-booking / race conditions | Partial unique indexes plus `SELECT ... FOR UPDATE` row locks and transactional `SECURITY DEFINER` RPCs |
@@ -24,23 +24,26 @@ This document maps the security design of the Schultz Storage admin dashboard to
 
 - **Username + password, no public signup.** Usernames live in `public.admin_usernames` (lowercase, 3–32 chars: `^[a-z0-9][a-z0-9._-]{2,31}$`). Supabase Auth has no usernames; credentials are stored under the owner's email in Supabase Auth. The server maps username → `admin_users.email` with the service role and calls `signInWithPassword` with the anon client. Only one owner can be provisioned (`admin_provision_owner` raises `owner_already_provisioned`).
 - **Generic errors and comparable work.** Unknown or inactive usernames still perform a dummy Supabase Auth password check and return the same `invalid_credentials` message as a wrong password. Password-reset requests always return the same generic message regardless of whether the email exists.
-- **Two-step pending cookie.** Correct credentials set `schultz_admin_pending`, an **AES-256-GCM encrypted** cookie that expires in **15 minutes** and contains the Supabase Auth access/refresh tokens needed for MFA. It is not an admin session.
-- **TOTP MFA via Supabase Auth.** Every sign-in requires an authenticator code (`mfa.challengeAndVerify`) before an admin session is created. After MFA verify, the pending cookie is cleared.
+- **Two-step pending cookie.** When a second step is needed, correct credentials set `schultz_admin_pending`, an **AES-256-GCM encrypted** cookie that expires in **15 minutes** and contains the Supabase Auth access/refresh tokens needed for MFA. It is not an admin session.
+- **Two-step verification toggle.** `admin_users.mfa_enrolled` is the on/off flag and verified TOTP factors in Supabase Auth are the second step. `secondFactorMode()` in `server/auth.js` decides each sign-in: a verified TOTP factor means `mfa_required`; the flag on with no verified factor means `mfa_setup_required` (password accepted, but enrollment must be finished before a session is issued); the flag off with no verified factor means `password_only`, and the password alone creates the admin session (`auth.login` audit; `auth.password_verified` metadata records `second_factor`). A verified factor always wins over the flag, so a leftover factor can never be bypassed.
+- **TOTP MFA via Supabase Auth.** While two-step verification is on, every sign-in requires an authenticator code (`mfa.challengeAndVerify`) before an admin session is created. After MFA verify, the pending cookie is cleared.
 - **Opaque admin session.** A random 32-byte token is generated; only its **SHA-256 hash** is stored in `public.admin_sessions`. The raw token is set in cookie `schultz_admin_session`.
 - **Expiry and revocation.** **30-minute idle** + **8-hour absolute** expiry, enforced server-side in `admin_get_session` (which locks the session row and extends `idle_expires_at` on each authenticated admin request). Sessions are revoked on logout, password change, password reset, sign-out-all-devices, and can be revoked directly in the database.
 - **Setup link.** `npm run provision:admin` (run locally with the service-role key) creates `admin_users` + `admin_usernames` + `enrollment_tokens` (only the SHA-256 token hash is stored, with an expiry, default 60 minutes) and prints a one-time `/admin/setup?token=...` link. Re-running before setup completes revokes the previous pending token and replaces the pending email/username; once `auth_user_id` is linked the RPC refuses with `owner_already_provisioned`. Setup consumes the token, creates the Supabase Auth user with the owner-chosen password, links `auth_user_id`, and proceeds to TOTP enrollment and recovery-code display. The script never generates, prints, or stores a password.
 
 ## Cookies and CSRF
 
-`server/http.js` serializes all cookies with `HttpOnly; SameSite=Strict; Path=/`, adds `Secure` when the request is HTTPS (`x-forwarded-proto` contains `https`) or `APP_ORIGIN` starts with `https://`, and sets `Max-Age` (900s pending, 28800s session; 0 on clear). Browser JavaScript never reads or writes auth tokens; `src/admin/api.js` uses `credentials: 'same-origin'` only.
+`server/http.js` serializes all cookies with `HttpOnly; SameSite=Strict; Path=/`, adds `Secure` when the request is HTTPS (`x-forwarded-proto` contains `https`) or `APP_ORIGIN` starts with `https://`, and sets `Max-Age` (900s pending, 600s MFA setup, 28800s session; 0 on clear). The `schultz_admin_mfa_setup` cookie is **AES-256-GCM encrypted** with `ADMIN_SESSION_SECRET`, expires after **10 minutes**, and carries the ephemeral Supabase Auth session created when an already signed-in owner confirms their password to enroll a new authenticator. It is accepted only together with a valid admin session for the same account and factor, and is cleared on verify, cancel, disable, logout, and sign-out-all. Browser JavaScript never reads or writes auth tokens; `src/admin/api.js` uses `credentials: 'same-origin'` only.
 
 `assertSameOrigin` runs on all POST/PUT/PATCH/DELETE requests to `/api/auth/*`, `/api/admin/*`, and `/api/public/*` when an `Origin` header is present: the origin's host must match `Host` or the host of `APP_ORIGIN`, otherwise `403 bad_origin`. Requests without an `Origin` header (server-to-server / non-browser clients) are allowed through and still require a valid session or public validation.
 
 ## MFA and recovery codes
 
-- 10 single-use codes (`XXXXX-XXXXX`, unambiguous alphabet), stored as **HMAC-SHA256 hashes** keyed by `ADMIN_SESSION_SECRET`; plaintext codes are shown once at enrollment or regeneration and never stored.
-- Using a recovery code (`admin_consume_recovery_code`) consumes it **atomically**, deletes all verified TOTP factors for the Supabase Auth user, sets `mfa_enrolled = false`, and switches the pending login into `setup` mode so the owner must enroll a new authenticator and receive 10 fresh codes.
-- Abandoned unverified TOTP enrollments are cleaned up before starting a new enrollment.
+- 10 single-use codes (`XXXXX-XXXXX`, unambiguous alphabet), stored as **HMAC-SHA256 hashes** keyed by `ADMIN_SESSION_SECRET`; plaintext codes are shown once at enrollment, regeneration, or when two-step verification is switched back on, and are never stored.
+- Using a recovery code (`admin_consume_recovery_code`) consumes it **atomically**, deletes all verified TOTP factors for the Supabase Auth user, keeps `mfa_enrolled = true`, and switches the pending login into `setup` mode so the owner must enroll a new authenticator and receive 10 fresh codes. Because the flag stays on, abandoning that flow does not silently drop the account to password-only sign-in.
+- **Turning two-step verification off** (`POST /api/auth/mfa/disable`, signed-in owner only) deletes every TOTP factor, clears all recovery codes (`admin_replace_recovery_codes` with an empty list), and only then sets `mfa_enrolled = false` — the flag flips last, so a partial failure leaves the account protected. It is the only path that produces the flag-off / no-factor state.
+- **Turning two-step verification on from Settings** uses three authenticated endpoints: `POST /api/auth/mfa/setup` re-checks the current password with the anon client (`signInWithPassword`), works only when no verified factor exists, cleans unverified factors, enrolls a TOTP factor, and stores the result in the encrypted `schultz_admin_mfa_setup` cookie; `POST /api/auth/mfa/setup/verify` requires that cookie plus the matching factor and session, verifies the code with `challengeAndVerify`, sets `mfa_enrolled = true`, replaces recovery codes with 10 new ones, and clears the cookie; `POST /api/auth/mfa/setup/cancel` deletes unverified factors and clears the cookie.
+- Abandoned unverified TOTP enrollments are cleaned up before starting a new enrollment or canceling setup. Toggling two-step verification does not revoke existing admin sessions; use **Sign out all devices** for that.
 
 ## Rate limiting
 
@@ -53,6 +56,11 @@ This document maps the security design of the Schultz Storage admin dashboard to
 | `mfa_enroll_ip` | 15 / 15 min | 15 min | HMAC(IP) |
 | `mfa_ip` | 20 / 15 min | 15 min | HMAC(IP) |
 | `mfa_user` | 8 / 15 min | 15 min | admin user ID (reset on success) |
+| `mfa_setup_ip` | 12 / 15 min | 15 min | HMAC(IP) |
+| `mfa_setup_user` | 6 / 15 min | 15 min | admin user ID |
+| `mfa_setup_verify_ip` | 20 / 15 min | 15 min | HMAC(IP) |
+| `mfa_setup_verify_user` | 8 / 15 min | 15 min | admin user ID (reset on success) |
+| `mfa_disable_ip` | 12 / 15 min | 15 min | HMAC(IP) |
 | `recovery_ip` / `recovery_user` | 12 / 5 attempts | 15 min | HMAC(IP) / admin user ID |
 | `setup_ip` / `setup_token` | 10 / 5 | 15 min | HMAC(IP) / SHA-256(token) |
 | `forgot_ip` / `forgot_email` | 10 / 3 | 15 min | HMAC(IP) / SHA-256(email) |
@@ -64,7 +72,7 @@ This document maps the security design of the Schultz Storage admin dashboard to
 
 - `0003_rls.sql` enables RLS on **every** table in `public`. There are **no** `anon`/`authenticated` policies on private tables; the only public policy is `public read safe availability` (`SELECT` on `public.public_availability`).
 - Table privileges: `revoke all on all tables/sequences in schema public from anon, authenticated`; `grant select on public.public_availability to anon, authenticated`; full grants to `service_role`.
-- Function privileges: every `SECURITY DEFINER` function (with fixed `search_path = public, pg_temp`) has `execute` revoked from `PUBLIC`, `anon`, `authenticated` and granted only to `service_role`. The server calls them via the service-role client **after** validating the admin session (which required MFA at sign-in) and request inputs.
+- Function privileges: every `SECURITY DEFINER` function (with fixed `search_path = public, pg_temp`) has `execute` revoked from `PUBLIC`, `anon`, `authenticated` and granted only to `service_role`. The server calls them via the service-role client **after** validating the admin session (which required MFA at sign-in while two-step verification was on) and request inputs.
 - Realtime publishes only `public.public_availability` (`replica identity full`, guarded publication add). No customer, reservation, payment, or admin table is published.
 - `server/config.js` reads `SUPABASE_SERVICE_ROLE_KEY` from server environment only. `publicClientConfig` exposes only `url` and `anonKey` for Realtime; the public catalog response includes `realtime: { url, anonKey, table: 'public_availability' }`. An leaks of the anon key do not grant access to private data while migrations are applied.
 
@@ -106,13 +114,13 @@ All `/api/admin/*` endpoints call `requireAdmin` first and return `503 not_confi
 
 ## Audit logging
 
-`public.audit_logs` records admin authentication events (password verified, login, logout, setup, MFA enrollment, recovery-code use/regeneration, password change/reset, sign-out-all), key business actions (unit/reservation/customer/payment/settings/pricing changes and CSV exports), and system events (public reservation submitted, expired holds). Each row has `actor_admin_id`/`actor_label`, `action`, `entity_type`, `entity_id`, `metadata`, and `created_at`. Recent activity appears on the Dashboard.
+`public.audit_logs` records admin authentication events (password verified, login, logout, setup, MFA enrollment, MFA enabled/disabled and enrollment started, recovery-code use/regeneration, password change/reset, sign-out-all), key business actions (unit/reservation/customer/payment/settings/pricing changes and CSV exports), and system events (public reservation submitted, expired holds). Each row has `actor_admin_id`/`actor_label`, `action`, `entity_type`, `entity_id`, `metadata`, and `created_at`. Recent activity appears on the Dashboard.
 
 ## Out of scope and free-tier caveats
 
 - **Single owner only**: no staff roles, delegating, or user management UI.
 - **No payment processing**: payments are owner-verified records; there is no card processor integration.
-- **TOTP only**: no SMS or email OTP fallback; recovery codes are the offline backup.
+- **TOTP only**: no SMS or email OTP fallback; recovery codes are the offline backup. Two-step verification is on after setup; turning it off in **Settings → Account security** removes the authenticator and recovery codes and allows password-only sign-in, so treat that switch as a security downgrade.
 - **Email delivery depends on optional Resend**: without `RESEND_API_KEY`, password-reset requests still return the generic response but no email is sent.
 - **No managed backups on Supabase Free**: point-in-time recovery and daily backups are paid features; see [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
 - **Free-tier quotas and terms**: Supabase Free pauses inactive projects after ~1 week and has low built-in Auth email limits; Vercel Hobby is restricted to non-commercial use with function-duration/bandwidth/cron limits; Resend Free has sending quotas. No paid Vercel Pro / Supabase Pro is used.
@@ -126,9 +134,9 @@ If you suspect unauthorized access or a leaked credential:
    ```sql
    update public.admin_sessions set revoked_at = now() where revoked_at is null;
    ```
-2. **Change the owner password** (also revokes all sessions) and **regenerate recovery codes** in Settings.
+2. **Change the owner password** (also revokes all sessions) and **regenerate recovery codes** in Settings. If two-step verification is off, turn it back on and enroll a fresh authenticator.
 3. **Rotate `ADMIN_SESSION_SECRET`**: generates a new secret (`openssl rand -base64 48`), set it in Vercel, and redeploy. This invalidates pending-login cookies, recovery-code hashes, and the analytics visitor-hash salt, **but does NOT invalidate existing admin sessions** — do step 1 as well.
 4. **If the service-role key leaked**, rotate it in Supabase Dashboard → Project Settings → API, update `SUPABASE_SERVICE_ROLE_KEY` in Vercel, and redeploy. A leaked service-role key bypasses RLS, so treat it as full database compromise and review `public.audit_logs` and Supabase logs.
 5. **Inspect logs**: Vercel function logs (for `[api]` / `[auth]` errors and `[email]` warnings), Supabase **Authentication → Logs**, Postgres logs, and `public.audit_logs`, `public.admin_sessions`, `public.enrollment_tokens`, and Supabase Auth MFA factors for unknown devices or unverified factors.
 6. **Check for leftover setup tokens**: `select id, admin_user_id, expires_at, used_at from public.enrollment_tokens;` — mark unused tokens used or delete them if they should no longer be valid.
-7. **Restore normal operation**: confirm `GET /api/health` shows `configured: true`, sign in with password + authenticator, and save the new recovery codes in a password manager.
+7. **Restore normal operation**: confirm `GET /api/health` shows `configured: true`, sign in (password + authenticator while two-step verification is on), and save the new recovery codes in a password manager.

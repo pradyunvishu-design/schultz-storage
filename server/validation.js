@@ -39,6 +39,10 @@ export const mfaCodeSchema = z.object({
   code: z.string().trim().min(6).max(32),
 })
 
+export const mfaSetupPasswordSchema = z.object({
+  password: z.string().min(1, 'Enter your password.').max(256),
+})
+
 export const recoveryCodeSchema = z.object({ code: z.string().trim().min(6).max(32) })
 export const forgotPasswordSchema = z.object({ email: emailSchema() })
 export const resetPasswordSchema = z.object({ tokenHash: z.string().min(10).max(500), password: z.string().min(1).max(256) })

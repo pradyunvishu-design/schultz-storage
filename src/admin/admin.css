@@ -842,6 +842,26 @@
 .adm-switch[aria-checked='true']::after {
   transform: translateX(22px);
 }
+.adm-switch:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.adm-switch:focus-visible {
+  outline: 2px solid var(--adm-green);
+  outline-offset: 2px;
+}
+.adm-twofa-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.adm-twofa-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 
 /* ---------- Badges ---------- */
 .adm-badge {
@@ -1516,6 +1536,9 @@
   }
 }
 .adm-toasts {
+  /* The wrapper also carries .adm-root for the theme tokens; undo its page-level sizing/background. */
+  min-height: 0;
+  background: transparent;
   position: fixed;
   z-index: 200;
   right: 18px;

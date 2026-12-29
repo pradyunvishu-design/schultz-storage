@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Bell, Building2, DollarSign, Globe, KeyRound, LogOut, Save, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Bell, Building2, CheckCircle2, Copy, DollarSign, Globe, KeyRound, LogOut, Save, ShieldCheck, Smartphone } from 'lucide-react'
 import { get, patch, post } from '../api'
 import {
   ConfirmDialog,
@@ -12,6 +12,7 @@ import {
   RecoveryCodes,
   Switch,
   fromDateTimeLocal,
+  qrSource,
   toDateTimeLocal,
   useAsyncData,
   useToast,
@@ -104,6 +105,16 @@ export default function SettingsPage() {
 
   const [signoutConfirmOpen, setSignoutConfirmOpen] = useState(false)
   const [signoutBusy, setSignoutBusy] = useState(false)
+
+  // Two-step verification toggle (Settings → Account & security).
+  const [twoFactorModal, setTwoFactorModal] = useState(null) // null | { step: 'password' } | { step: 'scan', enrollment } | { step: 'codes', codes }
+  const [twoFactorBusy, setTwoFactorBusy] = useState(false)
+  const [twoFactorError, setTwoFactorError] = useState(null)
+  const [twoFactorPassword, setTwoFactorPassword] = useState('')
+  const [twoFactorCode, setTwoFactorCode] = useState('')
+  const [twoFactorCopied, setTwoFactorCopied] = useState(false)
+  const [twoFactorConfirmOpen, setTwoFactorConfirmOpen] = useState(false)
+  const [twoFactorDisableBusy, setTwoFactorDisableBusy] = useState(false)
 
   useEffect(() => {
     if (!data) return
@@ -342,12 +353,121 @@ export default function SettingsPage() {
     }
   }
 
+  // --- Two-step verification toggle ----------------------------------------
+
+  function resetTwoFactorModal() {
+    setTwoFactorModal(null)
+    setTwoFactorError(null)
+    setTwoFactorPassword('')
+    setTwoFactorCode('')
+    setTwoFactorCopied(false)
+  }
+
+  function handleTwoFactorToggle(next) {
+    if (twoFactorBusy || twoFactorDisableBusy) return
+    if (next) {
+      setTwoFactorError(null)
+      setTwoFactorPassword('')
+      setTwoFactorCode('')
+      setTwoFactorCopied(false)
+      setTwoFactorModal({ step: 'password' })
+    } else {
+      setTwoFactorConfirmOpen(true)
+    }
+  }
+
+  function closeTwoFactorModal() {
+    if (twoFactorBusy) return
+    const wasScanning = twoFactorModal?.step === 'scan'
+    resetTwoFactorModal()
+    if (wasScanning) {
+      // Let the server remove the half-finished authenticator; closing still works if this fails.
+      post('/auth/mfa/setup/cancel').catch(() => {})
+    }
+  }
+
+  async function submitTwoFactorPassword(event) {
+    event.preventDefault()
+    if (!twoFactorPassword) {
+      setTwoFactorError('Enter your password.')
+      return
+    }
+    setTwoFactorBusy(true)
+    setTwoFactorError(null)
+    try {
+      const enrollment = await post('/auth/mfa/setup', { password: twoFactorPassword })
+      setTwoFactorPassword('')
+      setTwoFactorCode('')
+      setTwoFactorCopied(false)
+      setTwoFactorModal({ step: 'scan', enrollment })
+    } catch (err) {
+      setTwoFactorError(err?.message || 'We could not start authenticator setup. Try again.')
+    } finally {
+      setTwoFactorBusy(false)
+    }
+  }
+
+  async function submitTwoFactorCode(event) {
+    event.preventDefault()
+    if (!/^\d{6,8}$/.test(twoFactorCode.trim())) {
+      setTwoFactorError('Enter the 6-digit code from your authenticator app.')
+      return
+    }
+    setTwoFactorBusy(true)
+    setTwoFactorError(null)
+    try {
+      const result = await post('/auth/mfa/setup/verify', {
+        factorId: twoFactorModal.enrollment.factorId,
+        code: twoFactorCode.trim(),
+      })
+      setTwoFactorCode('')
+      setTwoFactorModal({ step: 'codes', codes: result?.recoveryCodes || [] })
+    } catch (err) {
+      setTwoFactorError(err?.message || 'That code did not work. Check your authenticator and try again.')
+      setTwoFactorCode('')
+    } finally {
+      setTwoFactorBusy(false)
+    }
+  }
+
+  function finishTwoFactorSetup() {
+    resetTwoFactorModal()
+    toast.success('Two-step verification is on. Save your recovery codes somewhere safe.')
+    reload()
+  }
+
+  async function confirmDisableTwoFactor() {
+    setTwoFactorDisableBusy(true)
+    try {
+      await post('/auth/mfa/disable')
+      setTwoFactorConfirmOpen(false)
+      toast.success('Two-step verification is off. You will only need your password to sign in.')
+      reload()
+    } catch (err) {
+      toast.error(err?.message || 'Could not turn off two-step verification.')
+    } finally {
+      setTwoFactorDisableBusy(false)
+    }
+  }
+
   if (loading) return <PageLoader label="Loading settings…" />
   if (error) return <ErrorPanel error={error} onRetry={reload} title="We could not load settings" />
   if (!data?.settings) return <ErrorPanel error={new Error('Settings data is missing.')} onRetry={reload} title="We could not load settings" />
 
   const account = data.account || {}
+  const twoFactorOn = Boolean(account.mfaEnrolled)
   const recoveryRemaining = Number(account.recoveryCodesRemaining ?? 0)
+  const twoFactorStep = twoFactorModal?.step || null
+  const twoFactorTitles = {
+    password: 'Turn on two-step verification',
+    scan: 'Scan this code with your authenticator app',
+    codes: 'Save your recovery codes',
+  }
+  const twoFactorSubtitles = {
+    password: 'Confirm your password to start setting up an authenticator app. Your password is only used to verify it is you.',
+    scan: 'After scanning, enter the 6-digit code your app shows to finish turning two-step verification on.',
+    codes: 'Two-step verification is now on. These 10 codes are your backup way in if you lose your authenticator app.',
+  }
 
   return (
     <div className="adm-stack-lg">
@@ -710,30 +830,48 @@ export default function SettingsPage() {
           </div>
 
           <div className="adm-stack-sm">
-            <div className="adm-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div className="adm-twofa-row">
               <div>
                 <div style={{ fontWeight: 650 }}>Two-step verification</div>
-                <div className="adm-small adm-muted">An authenticator app code is required when you sign in.</div>
+                <div className="adm-small adm-muted" id="adm-twofa-help">
+                  {twoFactorOn
+                    ? 'An authenticator app code is required each time you sign in.'
+                    : 'Off — your password alone signs you in. Turn it on to require an authenticator code.'}
+                </div>
               </div>
-              <span className={`adm-badge ${account.mfaEnrolled ? 'adm-badge--green' : 'adm-badge--gray'}`}>
-                {account.mfaEnrolled ? 'On' : 'Off'}
-              </span>
+              <div className="adm-twofa-control">
+                <span className={`adm-badge ${twoFactorOn ? 'adm-badge--green' : 'adm-badge--gray'}`}>{twoFactorOn ? 'On' : 'Off'}</span>
+                <Switch
+                  checked={twoFactorOn}
+                  onChange={handleTwoFactorToggle}
+                  label="Two-step verification"
+                  disabled={twoFactorBusy || twoFactorDisableBusy}
+                />
+              </div>
             </div>
 
-            <div className="adm-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
-                <div style={{ fontWeight: 650 }}>Recovery codes remaining</div>
-                <div className="adm-small adm-muted">Each code can be used once if you lose your authenticator.</div>
-              </div>
-              <span className={`adm-badge ${recoveryRemaining <= 3 ? 'adm-badge--yellow' : 'adm-badge--gray'}`}>
-                {recoveryRemaining} of 10
-              </span>
-            </div>
+            {twoFactorOn ? (
+              <>
+                <div className="adm-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div>
+                    <div style={{ fontWeight: 650 }}>Recovery codes remaining</div>
+                    <div className="adm-small adm-muted">Each code can be used once if you lose your authenticator.</div>
+                  </div>
+                  <span className={`adm-badge ${recoveryRemaining <= 3 ? 'adm-badge--yellow' : 'adm-badge--gray'}`}>
+                    {recoveryRemaining} of 10
+                  </span>
+                </div>
 
-            {recoveryRemaining <= 3 && (
-              <Notice tone="warn">
-                You are running low on recovery codes. Generate new codes now so you are not locked out.
-              </Notice>
+                {recoveryRemaining <= 3 && (
+                  <Notice tone="warn">
+                    You are running low on recovery codes. Generate new codes now so you are not locked out.
+                  </Notice>
+                )}
+              </>
+            ) : (
+              <div className="adm-small adm-muted">
+                Recovery codes are removed while two-step verification is off. Turning it back on gives you 10 new codes.
+              </div>
             )}
           </div>
         </div>
@@ -746,9 +884,11 @@ export default function SettingsPage() {
           <button type="button" className="adm-btn adm-btn-secondary" onClick={openPasswordModal}>
             <KeyRound size={16} aria-hidden="true" /> Change password
           </button>
-          <button type="button" className="adm-btn adm-btn-secondary" onClick={() => setRegenConfirmOpen(true)}>
-            <ShieldCheck size={16} aria-hidden="true" /> Regenerate recovery codes
-          </button>
+          {twoFactorOn && (
+            <button type="button" className="adm-btn adm-btn-secondary" onClick={() => setRegenConfirmOpen(true)}>
+              <ShieldCheck size={16} aria-hidden="true" /> Regenerate recovery codes
+            </button>
+          )}
           <button type="button" className="adm-btn adm-btn-danger" onClick={() => setSignoutConfirmOpen(true)}>
             <LogOut size={16} aria-hidden="true" /> Sign out all devices
           </button>
@@ -854,6 +994,127 @@ export default function SettingsPage() {
         cancelLabel="Cancel"
         tone="danger"
         busy={signoutBusy}
+      />
+
+      <Modal
+        open={Boolean(twoFactorModal)}
+        onClose={() => {
+          if (twoFactorStep === 'codes') finishTwoFactorSetup()
+          else closeTwoFactorModal()
+        }}
+        title={twoFactorTitles[twoFactorStep] || 'Two-step verification'}
+        subtitle={twoFactorSubtitles[twoFactorStep]}
+        size={twoFactorStep === 'codes' ? 'lg' : 'md'}
+        footer={
+          twoFactorStep === 'password' ? (
+            <>
+              <button type="button" className="adm-btn adm-btn-secondary" onClick={closeTwoFactorModal} disabled={twoFactorBusy}>
+                Cancel
+              </button>
+              <button type="submit" form="adm-twofactor-password-form" className="adm-btn adm-btn-primary" disabled={twoFactorBusy}>
+                {twoFactorBusy ? 'Checking…' : 'Continue'}
+              </button>
+            </>
+          ) : twoFactorStep === 'scan' ? (
+            <>
+              <button type="button" className="adm-btn adm-btn-secondary" onClick={closeTwoFactorModal} disabled={twoFactorBusy}>
+                Cancel
+              </button>
+              <button type="submit" form="adm-twofactor-verify-form" className="adm-btn adm-btn-primary" disabled={twoFactorBusy}>
+                {twoFactorBusy ? 'Verifying…' : 'Verify and turn on'}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        {twoFactorStep === 'password' && (
+          <form id="adm-twofactor-password-form" className="adm-stack" onSubmit={submitTwoFactorPassword} noValidate>
+            <Notice tone="info" icon={ShieldCheck}>
+              You will scan a QR code with an authenticator app such as Google Authenticator, 1Password, or Authy, then enter the 6-digit code it shows.
+            </Notice>
+            {twoFactorError && <Notice tone="error">{twoFactorError}</Notice>}
+            <Field label="Current password">
+              <input
+                className="adm-input"
+                type="password"
+                value={twoFactorPassword}
+                onChange={(e) => setTwoFactorPassword(e.target.value)}
+                autoComplete="current-password"
+                aria-label="Current password for two-step verification"
+                data-autofocus
+                required
+              />
+            </Field>
+          </form>
+        )}
+
+        {twoFactorStep === 'scan' && twoFactorModal?.enrollment && (
+          <div className="adm-stack">
+            <Notice tone="info" icon={Smartphone}>
+              <strong>Set up two-step verification.</strong> Scan this code with an authenticator app, then type the current 6-digit code for Schultz Storage.
+            </Notice>
+            {twoFactorError && <Notice tone="error">{twoFactorError}</Notice>}
+            <div className="adm-qr">
+              <img src={qrSource(twoFactorModal.enrollment.qrCode)} alt="QR code for authenticator app setup" width="210" height="210" />
+            </div>
+            <div>
+              <p className="adm-label" style={{ marginBottom: 6 }}>
+                Can’t scan it? Type this setup key
+              </p>
+              <div className="adm-secret">
+                <span style={{ flex: 1 }}>{twoFactorModal.enrollment.secret}</span>
+                <button
+                  type="button"
+                  className="adm-btn adm-btn-secondary adm-btn-sm adm-btn-icon"
+                  aria-label="Copy setup key"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(twoFactorModal.enrollment.secret)
+                      setTwoFactorCopied(true)
+                      setTimeout(() => setTwoFactorCopied(false), 2000)
+                    } catch {
+                      // Clipboard access can be blocked by the browser; the key stays visible.
+                    }
+                  }}
+                >
+                  {twoFactorCopied ? <CheckCircle2 size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+            <form id="adm-twofactor-verify-form" className="adm-stack" onSubmit={submitTwoFactorCode} noValidate>
+              <label className="adm-field">
+                <span className="adm-label">Code from your app</span>
+                <input
+                  className="adm-input"
+                  style={{ fontSize: 22, letterSpacing: '0.22em', fontVariantNumeric: 'tabular-nums' }}
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="000000"
+                  aria-label="Code from your authenticator app"
+                  autoFocus
+                />
+              </label>
+            </form>
+          </div>
+        )}
+
+        {twoFactorStep === 'codes' && <RecoveryCodes codes={twoFactorModal?.codes || []} onSaved={finishTwoFactorSetup} />}
+      </Modal>
+
+      <ConfirmDialog
+        open={twoFactorConfirmOpen}
+        onClose={() => {
+          if (!twoFactorDisableBusy) setTwoFactorConfirmOpen(false)
+        }}
+        onConfirm={confirmDisableTwoFactor}
+        title="Turn off two-step verification?"
+        message="You will only need your username and password to sign in. Your authenticator app, pending setups, and 10 recovery codes will be removed from this account."
+        confirmLabel="Turn off two-step verification"
+        cancelLabel="Keep it on"
+        tone="danger"
+        busy={twoFactorDisableBusy}
       />
     </div>
   )

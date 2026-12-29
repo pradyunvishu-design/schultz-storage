@@ -5,7 +5,7 @@ Public website and owner admin dashboard for Schultz Storage (Richmond, TX). The
 ## What's here
 
 - **Public website** — existing React/Tailwind site with hero search, size finder, space planner, unit explorer, inquiry forms, assistant, and contact section. When the backend is configured, it reads live availability from `GET /api/public/catalog`, subscribes to Supabase Realtime on `public.public_availability` with 60-second polling fallback, submits reservations via `POST /api/public/reservations` (idempotent, validated, rate-limited; success shown only after the database commit), and sends first-party cookieless page/listing analytics via `POST /api/public/track`. Without backend configuration it falls back to the existing static content; no admin or inventory data is mocked.
-- **Owner dashboard** — React Router app at `/admin/*` with six sections: Dashboard, Storage Units, Reservations, Customers, Analytics, Settings. Signs in with username + password + TOTP MFA, no public signup.
+- **Owner dashboard** — React Router app at `/admin/*` with six sections: Dashboard, Storage Units, Reservations, Customers, Analytics, Settings. Signs in with username + password + TOTP MFA (two-step verification can be toggled in **Settings → Account security**), no public signup.
 - **API** — `api/[...path].js` is the Vercel serverless catch-all for `/api/*`; `vite.config.js` attaches the same `server/app.js` handler locally in dev and preview. Business rules live in `server/` and in transactional `SECURITY DEFINER` PostgreSQL RPCs under `supabase/migrations/`.
 
 ## Stack

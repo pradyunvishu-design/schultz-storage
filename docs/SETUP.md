@@ -137,8 +137,10 @@ Then:
 1. Open the setup link in your browser.
 2. Choose your **username** (3–32 lowercase letters, numbers, dots, dashes, underscores) and a **password** (12–128 characters, at least 3 of lowercase/uppercase/numbers/symbols). The setup link is consumed and the Supabase Auth user is created and linked.
 3. Scan the QR code (or enter the setup key) in an authenticator app such as Google Authenticator, 1Password, or Authy, and enter the 6-digit code.
-4. **Save the 10 one-time recovery codes** in a password manager or printed in a safe place. They are shown only once. Using one disables your current authenticator and requires enrolling a new one.
+4. **Save the 10 one-time recovery codes** in a password manager or printed in a safe place. They are shown only once. Using one removes your current authenticator and requires enrolling a new one.
 5. Sign in at `/admin/login` with your username, password, and authenticator code.
+
+Two-step verification is on after setup. It can be turned off (password-only sign-in, authenticator and recovery codes removed) or back on (confirm password, scan a new QR code, save 10 new recovery codes) any time via the **Two-step verification** switch in **Settings → Account security**; see [docs/ADMIN_GUIDE.md](ADMIN_GUIDE.md#turning-two-step-verification-on-or-off).
 
 ---
 
@@ -157,7 +159,7 @@ To make password self-service work:
 
 Supabase's built-in Auth email / custom SMTP settings govern Supabase's own emails, but they do **not** deliver this app's reset link — that path uses Resend. Supabase Free Auth built-in email has low rate limits and is not intended for production volume.
 
-Resetting the password updates the Supabase Auth password, **revokes all admin sessions**, and does **not** bypass TOTP MFA at the next sign-in.
+Resetting the password updates the Supabase Auth password, **revokes all admin sessions**, and does **not** bypass TOTP MFA at the next sign-in while two-step verification is on.
 
 ---
 
@@ -198,6 +200,7 @@ npm run verify       # Playwright end-to-end check (run build first)
 - [ ] Enter one real unit in **Storage Units → Add unit**; public availability for that unit type updates (and Realtime or the 60-second fallback reflects it).
 - [ ] Submit a test reservation from the public site; confirm it appears in **Reservations** with a reference starting `R-`, and the notification bell shows an unread alert.
 - [ ] `/admin/login`: username + password → authenticator code → Dashboard loads.
+- [ ] **Settings → Account security**: turning **Two-step verification** off removes the authenticator/recovery codes and username + password alone reaches the Dashboard; turning it back on asks for the current password, a QR scan, a 6-digit code, and displays 10 new recovery codes.
 - [ ] Session ends after 30 minutes idle or 8 hours absolute; sign-in required again.
 - [ ] `/admin/forgot-password` returns the generic message; if `RESEND_API_KEY` is configured, the email arrives and `/admin/reset-password?token_hash=...` works and revokes existing sessions.
 - [ ] CSV export downloads from Storage Units and Reservations; CSV import accepts a well-formed file and rejects duplicate unit numbers.
@@ -213,7 +216,8 @@ npm run verify       # Playwright end-to-end check (run build first)
 | "This setup link is invalid, used, or expired" | The token is single-use and time-limited. If setup was never finished, simply re-run `npm run provision:admin` to safely replace the pending link/email/username and use the newest link. If setup already completed, the command returns `owner_already_provisioned` — sign in at `/admin/login` or use Forgot password instead. |
 | "That username or password is not correct" | Username is lowercase 3–32 chars; password is the one chosen at `/admin/setup`, not a Supabase dashboard password. Repeated failures trigger a 15-minute lock (5 per user / 25 per IP). |
 | Authenticator code rejected | Check phone clock (TOTP needs accurate time), use the current 6-digit code, and wait for the next code before retrying (8 per user / 20 per IP per 15 minutes). If locked, wait for `Retry-After`. |
-| Lost authenticator app | On the MFA step choose **Use a recovery code**, enter one of your saved 10 codes, then enroll a new authenticator and save the new codes. Using a recovery code intentionally disables the old factor. |
+| Lost authenticator app | On the MFA step choose **Use a recovery code**, enter one of your saved 10 codes, then enroll a new authenticator and save the new codes. Using a recovery code intentionally removes the old factor and keeps two-step verification on. |
+| Want password-only sign-in | In **Settings → Account security**, switch **Two-step verification** off and confirm. The authenticator factors and all recovery codes are removed; turning it back on later enrolls a fresh authenticator and issues 10 new codes. |
 | Password reset email never arrives | Without `RESEND_API_KEY` no email is sent (the form still shows the generic message). Check Vercel function logs for `[email] password reset email was not sent`, verify the Resend API key and `RESEND_FROM` sender, and confirm the redirect URL matches your origin. |
 | Public availability/Realtime not updating | Confirm `public.public_availability` is in `supabase_realtime` publication and that the anon `SELECT` policy from `0003_rls.sql` exists. The site also polls every 60 seconds, so slow updates usually mean a missing env var or API error. |
 | "Request origin is not allowed" (403) | State-changing requests are same-origin checked against `Host` and `APP_ORIGIN`. Set `APP_ORIGIN` to the exact deployed origin and access the site through that origin. |

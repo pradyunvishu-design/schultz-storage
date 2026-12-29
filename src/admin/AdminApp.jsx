@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react'
 import { get, post } from './api'
-import { FullLoader, Modal, Notice, RecoveryCodes, ToastProvider, cn, formatRelative } from './ui'
+import { FullLoader, Modal, Notice, RecoveryCodes, ToastProvider, cn, formatRelative, qrSource } from './ui'
 import DashboardPage from './pages/DashboardPage'
 import UnitsPage from './pages/UnitsPage'
 import ReservationsPage from './pages/ReservationsPage'
@@ -391,14 +391,6 @@ function MfaCodeForm({ factorId, onVerified, onStartOver, startOverLabel = 'Star
   )
 }
 
-function qrSource(qrCode) {
-  if (!qrCode) return ''
-  const raw = String(qrCode).trim()
-  if (raw.startsWith('data:')) return raw
-  if (raw.startsWith('<svg') || raw.startsWith('<?xml')) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`
-  return `data:image/png;base64,${raw}`
-}
-
 function MfaEnrollFlow({ onVerified, onStartOver, onSwitchToMfa }) {
   const [enrollment, setEnrollment] = useState(null)
   const [error, setError] = useState(null)
@@ -678,6 +670,10 @@ function LoginPage() {
       } else if (result.status === 'mfa_setup_required') {
         setPassword('')
         setStep('enroll')
+      } else if (result.status === 'authenticated') {
+        // Two-step verification is switched off for this account in Settings.
+        setPassword('')
+        handleVerified(result)
       } else {
         setError('Something unexpected happened. Try signing in again.')
       }

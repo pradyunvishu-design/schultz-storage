@@ -29,6 +29,7 @@ import {
   forgotPasswordSchema,
   loginSchema,
   mfaCodeSchema,
+  mfaSetupPasswordSchema,
   parse,
   recoveryCodeSchema,
   resetPasswordSchema,
@@ -37,9 +38,27 @@ import {
 
 export const SESSION_COOKIE = 'schultz_admin_session'
 export const PENDING_COOKIE = 'schultz_admin_pending'
+export const MFA_SETUP_COOKIE = 'schultz_admin_mfa_setup'
 const PENDING_TTL_SECONDS = 15 * 60
+const MFA_SETUP_TTL_SECONDS = 10 * 60
 const IDLE_MINUTES = 30
 const ABS_HOURS = 8
+
+/*
+ * Two-step verification can be switched on or off in Settings → Account & security.
+ * `admin_users.mfa_enrolled` is the on/off flag and verified TOTP factors in Supabase Auth
+ * are the second step:
+ *   - verified factor(s) present            → require the authenticator code
+ *   - flag on, no verified factor           → required but not enrolled yet (finish setup)
+ *   - flag off, no verified factor          → switched off; password alone signs in
+ * Recovery-code use deletes factors but leaves the flag on, so an abandoned recovery
+ * flow still demands a fresh authenticator instead of silently dropping to password-only.
+ */
+export function secondFactorMode({ factors = [], mfaEnrolled = false } = {}) {
+  if (factors.length > 0) return 'mfa_required'
+  if (mfaEnrolled) return 'mfa_setup_required'
+  return 'password_only'
+}
 
 function isSecure(req, config) {
   if (String(req.headers?.['x-forwarded-proto'] || '').includes('https')) return true
@@ -66,6 +85,25 @@ function readPending(req, config) {
 
 function clearPending(res, req, config) {
   appendSetCookie(res, clearCookie(PENDING_COOKIE, { secure: isSecure(req, config) }))
+}
+
+// Short-lived encrypted cookie that carries the Supabase Auth session used while an
+// already signed-in owner enrolls a new authenticator from Settings.
+function mfaSetupCookie(req, config, payload) {
+  const value = encryptJson({ ...payload, exp: Math.floor(Date.now() / 1000) + MFA_SETUP_TTL_SECONDS }, config.sessionSecret)
+  return serializeCookie(MFA_SETUP_COOKIE, value, { maxAge: MFA_SETUP_TTL_SECONDS, secure: isSecure(req, config) })
+}
+
+function readMfaSetup(req, config) {
+  const raw = parseCookies(req)[MFA_SETUP_COOKIE]
+  if (!raw) return null
+  const payload = decryptJson(raw, config.sessionSecret)
+  if (!payload || !payload.exp || payload.exp <= Math.floor(Date.now() / 1000)) return null
+  return payload
+}
+
+function clearMfaSetupCookie(res, req, config) {
+  appendSetCookie(res, clearCookie(MFA_SETUP_COOKIE, { secure: isSecure(req, config) }))
 }
 
 function clearSessionCookie(res, req, config) {
@@ -121,7 +159,24 @@ async function verifiedTotpFactors(ctx, authUserId) {
   return (data?.factors || []).filter((f) => f.factor_type === 'totp' && f.status === 'verified')
 }
 
-async function issueSession(req, res, ctx, { adminUserId, authUserId, email, username, displayName }) {
+async function deleteTotpFactors(ctx, authUserId, { onlyUnverified = false } = {}) {
+  const { data, error } = await ctx.service.auth.admin.mfa.listFactors({ userId: authUserId })
+  if (error) {
+    dbError(error, 'mfa-list')
+    throw new HttpError(502, 'auth_unavailable', 'Two-step verification is temporarily unavailable. Try again.')
+  }
+  for (const factor of data?.factors || []) {
+    if (factor.factor_type !== 'totp') continue
+    if (onlyUnverified && factor.status !== 'unverified') continue
+    const { error: deleteError } = await ctx.service.auth.admin.mfa.deleteFactor({ userId: authUserId, id: factor.id })
+    if (deleteError) {
+      dbError(deleteError, 'mfa-delete')
+      throw new HttpError(502, 'auth_unavailable', 'Two-step verification is temporarily unavailable. Try again.')
+    }
+  }
+}
+
+async function issueSession(req, res, ctx, { adminUserId, authUserId, email, username, displayName, mfaEnrolled = true }) {
   const token = randomToken(32)
   const tokenHash = sha256(token)
   const { config, service } = ctx
@@ -137,7 +192,7 @@ async function issueSession(req, res, ctx, { adminUserId, authUserId, email, use
   clearPending(res, req, config)
   await audit(service, { adminUserId }, 'auth.login', 'admin_user', adminUserId)
   return {
-    user: { id: adminUserId, username, email, displayName, mfaEnrolled: true, idleMinutes: IDLE_MINUTES },
+    user: { id: adminUserId, username, email, displayName, mfaEnrolled: Boolean(mfaEnrolled), idleMinutes: IDLE_MINUTES },
     expiresAt: created.expires_at,
     idleExpiresAt: created.idle_expires_at,
   }
@@ -184,6 +239,25 @@ async function handleLogin(req, res, ctx) {
   }
 
   await resetLimit(service, userKey, 'login_user')
+
+  const factors = await verifiedTotpFactors(ctx, admin.auth_user_id)
+  const mode = secondFactorMode({ factors, mfaEnrolled: Boolean(admin.mfa_enrolled) })
+  await audit(service, 'system', 'auth.password_verified', 'admin_user', admin.id, { mfa: factors.length > 0, second_factor: mode })
+
+  // Two-step verification switched off in Settings: the password alone creates a session.
+  if (mode === 'password_only') {
+    const session = await issueSession(req, res, ctx, {
+      adminUserId: admin.id,
+      authUserId: admin.auth_user_id,
+      email: admin.email,
+      username: admin.username,
+      displayName: admin.display_name || 'Owner',
+      mfaEnrolled: false,
+    })
+    sendJson(res, 200, { status: 'authenticated', ...session, recoveryCodes: null })
+    return
+  }
+
   const pending = {
     adminUserId: admin.id,
     authUserId: admin.auth_user_id,
@@ -192,13 +266,11 @@ async function handleLogin(req, res, ctx) {
     displayName: admin.display_name || 'Owner',
     accessToken: data.session.access_token,
     refreshToken: data.session.refresh_token,
-    mode: 'login',
+    mode: factors.length > 0 ? 'login' : 'setup',
   }
   appendSetCookie(res, pendingCookie(req, config, pending))
 
-  const factors = await verifiedTotpFactors(ctx, admin.auth_user_id)
-  await audit(service, 'system', 'auth.password_verified', 'admin_user', admin.id, { mfa: factors.length > 0 })
-  if (factors.length > 0) {
+  if (mode === 'mfa_required') {
     sendJson(res, 200, { status: 'mfa_required', factorId: factors[0].id })
   } else {
     sendJson(res, 200, { status: 'mfa_setup_required' })
@@ -305,7 +377,8 @@ async function handleRecoveryUse(req, res, ctx) {
       await service.auth.admin.mfa.deleteFactor({ userId: pending.authUserId, id: factor.id })
     }
   }
-  await rpc(service, 'admin_set_mfa_enrolled', { p_admin_user_id: pending.adminUserId, p_enrolled: false })
+  // Keep `mfa_enrolled` on: the old authenticator is gone, but the account must enroll a
+  // new one before it can be opened again (even if this pending login is abandoned).
   await audit(service, { adminUserId: pending.adminUserId }, 'auth.recovery_code_used', 'admin_user', pending.adminUserId)
 
   appendSetCookie(res, pendingCookie(req, config, { ...pending, mode: 'setup' }))
@@ -479,7 +552,128 @@ async function handleSignOutAll(req, res, ctx) {
   })
   await audit(ctx.service, session, 'auth.signed_out_all_devices', 'admin_user', session.adminUserId, { revoked: count })
   clearSessionCookie(res, req, ctx.config)
+  clearPending(res, req, ctx.config)
+  clearMfaSetupCookie(res, req, ctx.config)
   sendJson(res, 200, { ok: true, message: 'Signed out on all devices.' })
+}
+
+// ---------------------------------------------------------------------------
+// Two-step verification toggle (Settings → Account & security)
+// ---------------------------------------------------------------------------
+
+// Step 1: an already signed-in owner confirms their password so the server can create
+// a fresh Supabase Auth session and enroll a new TOTP factor for them.
+async function handleMfaSetupStart(req, res, ctx) {
+  const session = await requireAdmin(req, ctx)
+  const body = parse(mfaSetupPasswordSchema, await readBody(req))
+  const { service, anon, config } = ctx
+  const ipHash = clientIpHash(req, config.sessionSecret)
+  await enforceLimit(service, ipHash, 'mfa_setup_ip', { limit: 12, windowSeconds: 900, lockSeconds: 900 })
+  await enforceLimit(service, session.adminUserId, 'mfa_setup_user', { limit: 6, windowSeconds: 900, lockSeconds: 900 })
+
+  const existing = await verifiedTotpFactors(ctx, session.authUserId)
+  if (existing.length > 0) {
+    throw new HttpError(409, 'mfa_already_enrolled', 'Two-step verification is already on for this account.')
+  }
+
+  const { data, error } = await anon.auth.signInWithPassword({ email: session.email, password: body.password })
+  if (error || !data?.session) {
+    throw new HttpError(400, 'invalid_current_password', 'Your current password is not correct.')
+  }
+
+  // Remove abandoned unverified enrollments so retries do not pile up factors.
+  await deleteTotpFactors(ctx, session.authUserId, { onlyUnverified: true })
+
+  const authed = await createAuthedClient(config, data.session.access_token, data.session.refresh_token)
+  const { data: enrolled, error: enrollError } = await authed.auth.mfa.enroll({
+    factorType: 'totp',
+    friendlyName: `Schultz Admin ${randomToken(3)}`,
+  })
+  if (enrollError || !enrolled?.id || !enrolled?.totp) {
+    dbError(enrollError, 'mfa-enroll')
+    throw new HttpError(502, 'auth_unavailable', 'We could not start authenticator setup. Try again.')
+  }
+
+  appendSetCookie(
+    res,
+    mfaSetupCookie(req, config, {
+      adminUserId: session.adminUserId,
+      authUserId: session.authUserId,
+      factorId: enrolled.id,
+      accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+    }),
+  )
+  await audit(service, session, 'auth.mfa_enrollment_started', 'admin_user', session.adminUserId)
+  sendJson(res, 200, { factorId: enrolled.id, qrCode: enrolled.totp.qr_code, secret: enrolled.totp.secret })
+}
+
+// Step 2: verify the first authenticator code, switch two-step verification on, and
+// issue a fresh set of 10 recovery codes.
+async function handleMfaSetupVerify(req, res, ctx) {
+  const session = await requireAdmin(req, ctx)
+  const body = parse(mfaCodeSchema, await readBody(req))
+  const { service, config } = ctx
+  const ipHash = clientIpHash(req, config.sessionSecret)
+  await enforceLimit(service, ipHash, 'mfa_setup_verify_ip', { limit: 20, windowSeconds: 900, lockSeconds: 900 })
+  await enforceLimit(service, session.adminUserId, 'mfa_setup_verify_user', { limit: 8, windowSeconds: 900, lockSeconds: 900 })
+
+  const setup = readMfaSetup(req, config)
+  if (!setup || setup.adminUserId !== session.adminUserId || setup.authUserId !== session.authUserId) {
+    throw new HttpError(401, 'setup_expired', 'Authenticator setup timed out. Start again.')
+  }
+  if (setup.factorId !== body.factorId) {
+    throw new HttpError(400, 'invalid_factor', 'Authenticator setup does not match. Start again.')
+  }
+
+  const authed = await createAuthedClient(config, setup.accessToken, setup.refreshToken)
+  const { data, error } = await authed.auth.mfa.challengeAndVerify({ factorId: body.factorId, code: body.code })
+  if (error || !data) {
+    throw new HttpError(401, 'invalid_code', 'That code didn’t work. Check your authenticator and try again.')
+  }
+  await resetLimit(service, session.adminUserId, 'mfa_setup_verify_user')
+
+  const factors = await verifiedTotpFactors(ctx, session.authUserId)
+  if (!factors.some((factor) => factor.id === body.factorId)) {
+    throw new HttpError(502, 'auth_unavailable', 'We could not confirm the authenticator. Try again.')
+  }
+  await deleteTotpFactors(ctx, session.authUserId, { onlyUnverified: true })
+
+  const generated = generateRecoveryCodes(config.sessionSecret)
+  await rpc(service, 'admin_set_mfa_enrolled', { p_admin_user_id: session.adminUserId, p_enrolled: true })
+  await rpc(service, 'admin_replace_recovery_codes', { p_admin_user_id: session.adminUserId, p_code_hashes: generated.hashes })
+  await audit(service, session, 'auth.mfa_enabled', 'admin_user', session.adminUserId)
+  clearMfaSetupCookie(res, req, config)
+  sendJson(res, 200, { status: 'enabled', mfaEnrolled: true, recoveryCodes: generated.codes })
+}
+
+// Abandoning the QR step removes the unverified factor so nothing is left behind.
+async function handleMfaSetupCancel(req, res, ctx) {
+  const session = await requireAdmin(req, ctx)
+  const setup = readMfaSetup(req, ctx.config)
+  if (setup && setup.adminUserId === session.adminUserId) {
+    await deleteTotpFactors(ctx, session.authUserId, { onlyUnverified: true })
+  }
+  clearMfaSetupCookie(res, req, ctx.config)
+  sendJson(res, 200, { ok: true })
+}
+
+// Turning two-step verification off removes every authenticator factor and recovery code
+// and flips the login flow back to password-only.
+async function handleMfaDisable(req, res, ctx) {
+  const session = await requireAdmin(req, ctx)
+  const { service, config } = ctx
+  const ipHash = clientIpHash(req, config.sessionSecret)
+  await enforceLimit(service, ipHash, 'mfa_disable_ip', { limit: 12, windowSeconds: 900, lockSeconds: 900 })
+
+  await deleteTotpFactors(ctx, session.authUserId)
+  await rpc(service, 'admin_replace_recovery_codes', { p_admin_user_id: session.adminUserId, p_code_hashes: [] })
+  // Flip the flag last: if anything above fails, the account stays protected.
+  await rpc(service, 'admin_set_mfa_enrolled', { p_admin_user_id: session.adminUserId, p_enrolled: false })
+  await audit(service, session, 'auth.mfa_disabled', 'admin_user', session.adminUserId)
+  clearMfaSetupCookie(res, req, config)
+  clearPending(res, req, config)
+  sendJson(res, 200, { ok: true, mfaEnrolled: false })
 }
 
 async function handleLogout(req, res, ctx) {
@@ -496,6 +690,7 @@ async function handleLogout(req, res, ctx) {
   }
   clearSessionCookie(res, req, ctx.config)
   clearPending(res, req, ctx.config)
+  clearMfaSetupCookie(res, req, ctx.config)
   sendJson(res, 200, { ok: true })
 }
 
@@ -569,6 +764,18 @@ export async function handleAuth(req, res, ctx, url) {
       return true
     case '/api/auth/mfa/verify':
       await handleMfaVerify(req, res, ctx)
+      return true
+    case '/api/auth/mfa/setup':
+      await handleMfaSetupStart(req, res, ctx)
+      return true
+    case '/api/auth/mfa/setup/verify':
+      await handleMfaSetupVerify(req, res, ctx)
+      return true
+    case '/api/auth/mfa/setup/cancel':
+      await handleMfaSetupCancel(req, res, ctx)
+      return true
+    case '/api/auth/mfa/disable':
+      await handleMfaDisable(req, res, ctx)
       return true
     case '/api/auth/recovery/use':
       await handleRecoveryUse(req, res, ctx)
